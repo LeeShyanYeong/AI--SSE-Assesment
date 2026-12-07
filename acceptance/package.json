@@ -1,0 +1,16 @@
+{
+  "name": "inverter-monitoring-acceptance",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Acceptance runner (cucumber-js): plays the operators and the telemetry gateway against the running app, over HTTP only.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0 <23 || >=24"
+  },
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "@cucumber/cucumber": "13.3.0"
+  }
+}

@@ -1,0 +1,73 @@
+# Compose mode (blueprint §9, ADR-009): exactly the services db, app and acceptance.
+#   docker compose up --build --wait                  deploy; returns when db and app are healthy
+#   docker compose run --rm acceptance fixture        replay the spec's fixture and verify it
+#   docker compose run --rm acceptance                every scenario except @performance
+#   docker compose run --rm acceptance performance    latency probe
+#   docker compose down --volumes                     tear down and delete the database volume
+# Only the app's port 8080 is published to the host.
+
+name: inverter-monitoring
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: inverter_monitoring
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d inverter_monitoring"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      APP_PROFILE: test
+      DATABASE_URL: postgres://postgres:postgres@db:5432/inverter_monitoring
+      PORT: "8080"
+      HOST: 0.0.0.0
+      TENANT_A_TOKEN: tenant-a-token
+      TENANT_B_TOKEN: tenant-b-token
+      GATEWAY_TOKEN: telemetry-gateway-token
+      FRESHNESS_WINDOW: PT5M
+      MAX_FUTURE_SKEW: PT30S
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # Healthy only when GET /health is 200: migrations and seed data applied (§9.5 contract 3).
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:8080/health').then((r) => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+
+  acceptance:
+    build:
+      context: .
+      dockerfile: acceptance/Dockerfile
+    profiles: ["verify"]
+    environment:
+      APP_BASE_URL: http://app:8080
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      # Reports stay on the host after the container is removed (§9.2 "Reports").
+      - ./acceptance/reports:/work/acceptance/reports
+
+volumes:
+  db-data:
