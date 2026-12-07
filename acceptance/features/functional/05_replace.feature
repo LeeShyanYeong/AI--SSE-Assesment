@@ -56,3 +56,38 @@ Feature: Replace an inverter's telemetry source
       | S2     | another asset    |
       | S1     | retired from A1  |
       | S4     | active on A1     |
+
+  @beyond-spec
+  Scenario: Two replacements cannot share one instant
+    When Tenant A replaces the source of A1 with S5
+    Then it is rejected with 409 REPLACEMENT_CONFLICT
+    And A1 has one active source S4
+    When the clock is 10:21:01
+    And Tenant A replaces the source of A1 with S5
+    Then the response is 200
+    And A1 has assignments:
+      | source | from     | to       |
+      | S1     | 10:00    | 10:21    |
+      | S4     | 10:21    | 10:21:01 |
+      | S5     | 10:21:01 |          |
+
+  @beyond-spec
+  Scenario: A replacement cannot cut off a reading the old source already delivered
+    Given readings arrive:
+      | arrival | source | event | measured | watts | expect   |
+      | 10:25   | S4     | e8    | 10:25:20 | 1000  | accepted |
+    When Tenant A replaces the source of A1 with S5
+    Then it is rejected with 409 REPLACEMENT_CONFLICT
+    And A1 has one active source S4
+    When the clock is 10:25:21
+    And Tenant A replaces the source of A1 with S5
+    Then the response is 200
+    And history of A1 is:
+      | measured | source | event | kW |
+      | 10:08    | S1     | e1    | 40 |
+      | 10:25:20 | S4     | e8    | 1  |
+
+  @beyond-spec
+  Scenario: An invalid body is refused before the asset is looked up
+    When a caller with token "tenant-a-token" sends POST /inverters/NOPE/replace
+    Then it is rejected with 400 INVALID_REQUEST

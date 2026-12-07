@@ -34,3 +34,8 @@ Feature: Register an inverter under a plant
   Scenario: Another tenant's plant
     When Tenant B registers B1 under plant P-A with source S9
     Then the request is denied
+
+  @beyond-spec
+  Scenario: An invalid body is refused before the plant is looked up
+    When a caller with token "tenant-a-token" sends POST /plants/NOPE/inverters
+    Then it is rejected with 400 INVALID_REQUEST

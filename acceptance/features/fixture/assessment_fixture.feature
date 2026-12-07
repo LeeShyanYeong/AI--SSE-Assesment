@@ -51,6 +51,10 @@ Feature: Assessment acceptance fixture
     When Tenant A replaces the source of A1 with S4
     Then the response is 200
     And A1 has one active source S4
+    And A1 has assignments:
+      | source | from  | to    |
+      | S1     | 10:00 | 10:21 |
+      | S4     | 10:21 |       |
     And latest readings are:
       | asset | status     | source |
       | A1    | NO_READING | S4     |
@@ -65,16 +69,16 @@ Feature: Assessment acceptance fixture
       | asset | status     | source |
       | A1    | NO_READING | S4     |
     When readings arrive:
-      | arrival | source | event | measured | watts | expect   |
-      | 10:23   | S1     | e6    | 10:21    | 35000 | rejected |
-      | 10:23   | S4     | e7    | 10:20    | 42000 | rejected |
-      | 10:24   | S4     | e1    | 10:21    | 41000 | accepted |
+      | arrival | source | event | measured | watts | expect   | code                      |
+      | 10:23   | S1     | e6    | 10:21    | 35000 | rejected | OUTSIDE_ASSIGNMENT_WINDOW |
+      | 10:23   | S4     | e7    | 10:20    | 42000 | rejected | OUTSIDE_ASSIGNMENT_WINDOW |
+      | 10:24   | S4     | e1    | 10:21    | 41000 | accepted |                           |
     Then latest readings are:
       | asset | status | kW | measured | source |
       | A1    | FRESH  | 41 | 10:21    | S4     |
     And history of A1 is:
-      | measured | source | kW |
-      | 10:05    | S1     | 38 |
-      | 10:08    | S1     | 40 |
-      | 10:19    | S1     | 36 |
-      | 10:21    | S4     | 41 |
+      | measured | source | event | kW |
+      | 10:05    | S1     | e2    | 38 |
+      | 10:08    | S1     | e1    | 40 |
+      | 10:19    | S1     | e5    | 36 |
+      | 10:21    | S4     | e1    | 41 |

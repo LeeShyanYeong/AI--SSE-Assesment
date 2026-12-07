@@ -16,11 +16,12 @@
 
 | File | Read by | Purpose |
 | --- | --- | --- |
-| `blueprint/architecture-blueprint.md` | agents, engineers | This document: the source of truth for design. |
-| `blueprint/adr/ADR-00n-*.md` | agents, engineers | One decision per file. |
+| `architecture/architecture-blueprint.md` | agents, engineers | This document: the source of truth for design. |
+| `architecture/adr/ADR-0nn-*.md` | agents, engineers | One decision per file. |
 | `acceptance/features/**/*.feature` | agents, engineers | Requirements as BDD scenarios, ready to automate. |
-| `blueprint/index.html` | humans only | Diagram-heavy view of this document. Agents skip it. |
-| `blueprint/mermaid-theme.css` | humans only | Look of the Mermaid diagrams in the VS Code preview. Agents skip it. |
+| `AGENTS.md` | agents | How to build it: working order, rules, and the quality gate. |
+| `architecture/index.html` | humans only | Diagram-heavy view of this document. Agents skip it. |
+| `architecture/mermaid-theme.css` | humans only | Look of the Mermaid diagrams in the VS Code preview. Agents skip it. |
 
 ## Contents
 
@@ -32,8 +33,9 @@
 6. [Business flows](#6-business-flows)
 7. [Edge cases](#7-edge-cases)
 8. [API contracts](#8-api-contracts)
-9. [Architecture decision records](#9-architecture-decision-records)
-10. [Traceability](#10-traceability)
+9. [Deployment and submission](#9-deployment-and-submission)
+10. [Architecture decision records](#10-architecture-decision-records)
+11. [Traceability](#11-traceability)
 
 ---
 
@@ -68,13 +70,13 @@ flowchart LR
 
 | ID | Quality | Target | Verified by |
 | --- | --- | --- | --- |
-| NFR-1 | UTC everywhere | Timestamps stored as UTC instants and returned with `Z`. Input needs an offset; a timestamp without one is rejected. | `nfr/utc.feature` |
-| NFR-2 | Authentication | Every business endpoint requires a valid bearer token. `/health` is open. | `nfr/authentication.feature` |
-| NFR-3 | Consistency | Concurrent duplicates store one row. Concurrent replacements leave one active source. A failed replacement changes nothing. | `nfr/consistency.feature` |
-| NFR-4 | Operability | One error shape `{code, message}`. Every response has `X-Request-Id`. Logs are structured and include request ID and tenant. | `nfr/operability.feature` |
+| NFR-1 | UTC everywhere | Timestamps stored as UTC instants at microsecond precision and returned with `Z`. Input needs an offset; a timestamp without one is rejected. | `nfr/utc.feature` |
+| NFR-2 | Authentication | Every business endpoint requires a valid bearer token of the right kind (operator or gateway). `/health` is open. | `nfr/authentication.feature` |
+| NFR-3 | Consistency | Concurrent duplicates store one row. Concurrent replacements leave one active source. A failed replacement changes nothing. Ingestion racing a replacement never deadlocks and never stores a reading outside its window. | `nfr/consistency.feature`; integration test (§5.5) |
+| NFR-4 | Operability | One error shape `{code, message}`. Every response has `X-Request-Id`. Logs are structured and include request ID and tenant. Every rejected reading is logged with its source, event ID and error code. | `nfr/operability.feature` (error shape, request ID); unit tests (log content) |
 | NFR-5 | Performance (small scale) | Single local instance, sequential calls: p95 ingest ≤ 200 ms, latest ≤ 100 ms, history of 200 readings ≤ 200 ms. | `nfr/performance.feature` |
 | NFR-6 | Testability | All time comes from an injectable clock; the test profile exposes clock, reset and fault endpoints. | ADR-007; every feature |
-| NFR-7 | Deployability | From a clean checkout: one command starts app and database; one command replays the fixture. | Submission script |
+| NFR-7 | Deployability | From a clean checkout, with one prerequisite (Docker with Compose v2, or Node.js 22 on a machine without Docker): one command deploys app and database; one command replays the fixture and verifies every expected result through the running app. Without Docker, `npm ci` comes first. | §9; ADR-009 |
 | NFR-8 | Modularity | Module boundaries in §4.3 are checked by an architecture test in the build. | Architecture test |
 
 ### 1.3 Implementation contract
@@ -100,6 +102,11 @@ flowchart LR
 | A-9 | Power is a non-negative whole number of watts. | `power_watts BIGINT CHECK (>= 0)`; `powerKw = watts / 1000`, not rounded. |
 | A-10 | Device clocks are synchronised (NTP) to within 30 seconds. | Readings measured more than 30 s after server time are rejected as `FUTURE_MEASUREMENT`. |
 | A-11 | One region, one instance, no high availability. | Correctness relies on database constraints and row locks, which also hold if instances are added later. |
+| A-12 | A source's first assignment period starts when the inverter is registered. | Readings measured before registration are rejected. This is why the fixture registers "before 10:05": its earliest reading is measured at 10:05. |
+| A-13 | A replacement takes effect at the moment it is recorded. | The replacement instant is the server clock, never client input. Back-dating a replacement is out of scope. |
+| A-14 | One asset's history is small enough to return whole. | `GET /history` has no paging or time filter. Add both before volume grows (ADR-002 names the trigger). |
+| A-15 | The evaluator's machine has Docker with Compose v2, or Node.js 22 with npm, and nothing else. | Two submission paths (§9, ADR-009). Compose mode runs app, database and acceptance runner as containers. Local mode runs them as Node processes with a PostgreSQL that `npm ci` installs. |
+| A-16 | Authentication between an inverter device and this app is out of scope. The telemetry system upstream is trusted to authenticate devices. | Registering an inverter issues no device token or key. The app accepts readings from one gateway identity and matches each to an asset by `telemetrySourceId` alone, so it cannot tell which device sent a reading. Any caller holding the gateway token can post readings for any source of any tenant: that token is the whole trust boundary. Acceptable for simulated readings; ADR-008 names when to revisit. |
 
 ---
 
@@ -171,11 +178,13 @@ stateDiagram-v2
 | --- | --- | --- |
 | K-4.1 | Two copies of one event arrive together. | Unique constraint + `ON CONFLICT DO NOTHING`; never read-then-write (ADR-004). |
 | K-4.2 | A duplicate carries different power. | First write wins; log the difference at `WARN`. |
-| K-4.3 | Ingestion races a replacement. | Ingestion locks the assignment row `FOR SHARE`; replacement locks it `FOR UPDATE` and reads the clock after locking. They serialise. |
+| K-4.3 | Ingestion races a replacement. | Ingestion locks the assignment row `FOR SHARE`; replacement locks the asset row, then the assignment row, `FOR NO KEY UPDATE`, and reads the clock after locking. They serialise without deadlock (§5.5, ADR-010). |
 | K-4.4 | A device clock runs ahead. | Reject readings measured > 30 s after server time. Refuse a replacement whose instant would exclude a reading already stored for the old source (`REPLACEMENT_CONFLICT`). |
 | K-4.5 | Two readings share `measured_at`. | Latest tie-break: `received_at`, then `id`, both descending. |
 | K-4.6 | Cross-tenant probing of IDs. | Another tenant's asset returns `404`, the same as a missing one (ADR-008). |
 | K-4.7 | Clients supplying times. | `received_at`, registration time and replacement time are server-assigned from the clock. Clients supply only `measured_at`. |
+| K-4.8 | A boundary instant compared at two precisions. | Every instant is truncated to microseconds, the precision PostgreSQL stores, before it is compared or saved. The value checked in memory is the value on disk. |
+| K-4.9 | A tenant identity posting telemetry. | Only the gateway identity may call `/telemetry/readings`. An operator token gets `403 FORBIDDEN`, so one tenant cannot write readings into another tenant's history. |
 
 ---
 
@@ -233,7 +242,7 @@ flowchart TB
 | Module | Public interface (used by other modules and the API) | Writes | Reads |
 | --- | --- | --- | --- |
 | **Auth / Tenant Context** | `authenticate(token) → Principal{kind, tenantId}` | — (identities from config) | — |
-| **Asset Management** | `register(tenant, plantId, assetId, sourceId)` · `replace(tenant, assetId, newSourceId)` · `get(tenant, assetId)` · `resolveAssignment(sourceId, measuredAt)` | `inverter_assets`, `telemetry_source_assignments` | `plants` |
+| **Asset Management** | `register(tenant, plantId, assetId, sourceId)` · `replace(tenant, assetId, newSourceId)` · `get(tenant, assetId)` · `resolveAssignment(sourceId, measuredAt)` | `inverter_assets`, `telemetry_source_assignments` | `plants`; `telemetry_readings` (replacement conflict check only) |
 | **Telemetry Ingestion** | `ingest(reading) → ACCEPTED \| DUPLICATE \| Rejected(code)` | `telemetry_readings` | via `resolveAssignment` |
 | **Monitoring** | `latest(tenant, assetId)` · `history(tenant, assetId)` | — | assets, assignments, readings (read-only SQL) |
 | **Clock Provider** | `now() → Instant (UTC)` | — | — |
@@ -248,7 +257,7 @@ flowchart LR
     T3[("telemetry_source_assignments")]:::store
     T4[("telemetry_readings")]:::store
     AM ==> T2 & T3
-    AM -.-> T1
+    AM -.-> T1 & T4
     TI ==> T4
     TI -- "resolveAssignment()" --> AM
     MON -.-> T2 & T3 & T4
@@ -256,7 +265,12 @@ flowchart LR
 
 *Thick arrow: writes (owns). Dotted: reads. A module never writes a table it does not own.*
 
-Suggested layout (stack-neutral):
+Two interface notes:
+
+- `resolveAssignment` runs inside the caller's transaction and returns the source's assignment row locked `FOR SHARE` (§5.5). Ingestion never queries the assignment table itself.
+- Reads across modules are plain read-only SQL and are limited to the "Reads" column above. Asset Management reads `telemetry_readings` for one question only: does the old source already hold a reading at or after the replacement instant?
+
+Layout:
 
 ```text
 src/
@@ -268,6 +282,9 @@ src/
   platform/     clock, tenant context, database, logging
   testsupport/  /_test endpoints, loaded only with the test profile
 db/migrations/  schema of §5
+acceptance/     feature files, step definitions, runner image (§9)
+compose.yaml    app, db and acceptance services (§9)
+scripts/        local mode start and the quality gate (§9.2, AGENTS.md)
 ```
 
 ### 4.4 Layered view
@@ -287,12 +304,13 @@ flowchart TB
 ### 4.5 Implementation contract
 
 1. The app **MUST** ship as one deployable process with one PostgreSQL database.
-2. Each module **MUST** live in its own top-level package and expose a public interface. Other modules call that interface, never its internals.
+2. Each module **MUST** live in its own package, as in the layout above, and expose a public interface. Other modules call that interface, never its internals.
 3. A module **MUST NOT** write another module's tables (§4.3). An architecture test **MUST** fail the build on a violation.
-4. Every request except `/health` and `/_test/*` **MUST** pass authentication before reaching a module.
+4. Every request except `/health` and `/_test/*` **MUST** pass authentication before reaching a module. The gate **MUST** also check the kind of identity: operator endpoints accept operator tokens only, `/telemetry/readings` accepts the gateway token only; the wrong kind is `403 FORBIDDEN`.
 5. Every query on tenant-owned data **MUST** be filtered by the caller's `tenant_id` from the token, never from the request body or path.
 6. Modules **MUST NOT** read the system time. All "now" values **MUST** come from the Clock Provider.
-7. All timestamps **MUST** be stored and compared in UTC.
+7. All timestamps **MUST** be stored and compared in UTC, truncated to microseconds before any comparison or write.
+8. Each use case **MUST** run in one database transaction opened by the application layer. A call into another module joins that transaction.
 
 ### 4.6 Why this shape
 
@@ -355,6 +373,7 @@ erDiagram
 
 ```sql
 SET TIME ZONE 'UTC';
+CREATE EXTENSION IF NOT EXISTS btree_gist;                  -- for the no-overlap constraint
 
 CREATE TABLE tenants (
   tenant_id  TEXT PRIMARY KEY,
@@ -388,7 +407,10 @@ CREATE TABLE telemetry_source_assignments (
   valid_to             TIMESTAMPTZ,                         -- NULL = active
   CHECK (valid_to IS NULL OR valid_to > valid_from),        -- no empty windows
   UNIQUE (tenant_id, id),
-  FOREIGN KEY (tenant_id, asset_pk) REFERENCES inverter_assets (tenant_id, id)
+  UNIQUE (id, asset_pk, telemetry_source_id),               -- target of the reading's consistency FK
+  FOREIGN KEY (tenant_id, asset_pk) REFERENCES inverter_assets (tenant_id, id),
+  EXCLUDE USING gist (asset_pk WITH =,                      -- windows of one asset never overlap
+                      tstzrange(valid_from, valid_to, '[)') WITH &&)
 );
 CREATE UNIQUE INDEX ux_one_active_assignment
   ON telemetry_source_assignments (asset_pk) WHERE valid_to IS NULL;
@@ -405,7 +427,9 @@ CREATE TABLE telemetry_readings (
   power_watts          BIGINT NOT NULL CHECK (power_watts >= 0),
   UNIQUE (telemetry_source_id, event_id),                   -- idempotency key
   FOREIGN KEY (tenant_id, asset_pk) REFERENCES inverter_assets (tenant_id, id),
-  FOREIGN KEY (tenant_id, assignment_id) REFERENCES telemetry_source_assignments (tenant_id, id)
+  FOREIGN KEY (tenant_id, assignment_id) REFERENCES telemetry_source_assignments (tenant_id, id),
+  FOREIGN KEY (assignment_id, asset_pk, telemetry_source_id)  -- asset and source match the assignment
+    REFERENCES telemetry_source_assignments (id, asset_pk, telemetry_source_id)
 );
 CREATE INDEX ix_readings_history ON telemetry_readings (asset_pk, measured_at, received_at, id);
 CREATE INDEX ix_readings_latest  ON telemetry_readings (assignment_id, measured_at DESC, received_at DESC, id DESC);
@@ -419,9 +443,13 @@ CREATE INDEX ix_readings_latest  ON telemetry_readings (assignment_id, measured_
 | Source ID new and unused | `UNIQUE (telemetry_source_id)` on assignments |
 | One active source per asset | `ux_one_active_assignment` (partial unique index) |
 | Windows never empty | `CHECK (valid_to > valid_from)` |
+| Windows of one asset never overlap | `EXCLUDE USING gist (asset_pk WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)` |
 | One stored reading per (source, event) | `UNIQUE (telemetry_source_id, event_id)` |
 | Zero allowed, negative not | `CHECK (power_watts >= 0)` |
 | No row references another tenant's row | Composite FKs on `(tenant_id, …)` |
+| A reading's asset and source are those of its assignment | Composite FK `(assignment_id, asset_pk, telemetry_source_id)` |
+
+One rule has no constraint: a stored reading lies inside its assignment's window. A `CHECK` cannot look at another table, so the locks in §5.5 guarantee it and an integration test proves it (E-23).
 
 ### 5.4 Key queries
 
@@ -456,14 +484,54 @@ FROM telemetry_readings r
 JOIN inverter_assets x ON x.id = r.asset_pk
 WHERE x.tenant_id = :tenant AND x.asset_id = :asset
 ORDER BY r.measured_at, r.received_at, r.id;
+
+-- Replacement: lock in order, then decide (Flow D)
+SELECT id FROM inverter_assets
+WHERE tenant_id = :tenant AND asset_id = :asset
+FOR NO KEY UPDATE;
+
+SELECT id, telemetry_source_id, valid_from
+FROM telemetry_source_assignments
+WHERE asset_pk = :asset_pk AND valid_to IS NULL
+FOR NO KEY UPDATE;
+
+-- :t = clock.now(), read only after both locks are held
+SELECT EXISTS (SELECT 1 FROM telemetry_readings
+               WHERE assignment_id = :old_assignment AND measured_at >= :t);
+
+UPDATE telemetry_source_assignments SET valid_to = :t WHERE id = :old_assignment;
+INSERT INTO telemetry_source_assignments (tenant_id, asset_pk, telemetry_source_id, valid_from)
+VALUES (:tenant, :asset_pk, :new_source, :t);
 ```
 
-### 5.5 Implementation contract
+### 5.5 Concurrency control
+
+Every transaction runs at `READ COMMITTED`, the PostgreSQL default. Ingestion and replacement can touch the same rows at the same time, so each takes its row locks in one fixed order (ADR-010).
+
+| Use case | Locks, in order | Effect |
+| --- | --- | --- |
+| Ingestion | 1. The source's assignment row, `FOR SHARE`. 2. `INSERT` of the reading; its foreign keys take `FOR KEY SHARE` on the asset row and the assignment row. | Many readings hold the share lock together. A replacement waits for all of them. |
+| Replacement | 1. The asset row, `FOR NO KEY UPDATE`. 2. The active assignment row, `FOR NO KEY UPDATE`. 3. Read `T` from the clock. | Step 1 queues replacements of one asset. Step 2 waits for ingestion in flight. Once it holds the lock, new ingestion for that source waits until commit. |
+| Registration | None beyond the unique constraints. | A race ends in a constraint violation, mapped to `409`. |
+
+**Why `FOR NO KEY UPDATE`, not `FOR UPDATE`.** Inserting a reading takes `FOR KEY SHARE` on its asset row through the foreign key. `FOR UPDATE` on the asset row blocks that insert, while the replacement holding it waits for the same ingestion's share lock on the assignment row. Each waits for the other: a deadlock. `FOR NO KEY UPDATE` does not conflict with `FOR KEY SHARE`, so ingestion never waits on the asset row and no cycle can form. It still conflicts with `FOR SHARE` and with itself, which is the serialisation the design needs.
+
+| Held → requested | `FOR KEY SHARE` (FK check) | `FOR SHARE` (ingestion) | `FOR NO KEY UPDATE` (replacement) |
+| --- | --- | --- | --- |
+| `FOR KEY SHARE` | compatible | compatible | compatible |
+| `FOR SHARE` | compatible | compatible | **waits** |
+| `FOR NO KEY UPDATE` | compatible | **waits** | **waits** |
+
+An ingestion that waited behind a replacement re-reads the assignment row after the replacement commits, so it always validates against the committed window.
+
+### 5.6 Implementation contract
 
 1. The schema **MUST** include every constraint in §5.3. Application checks may come first for clear errors, but the constraints are the guarantee.
 2. Every connection **MUST** use time zone `UTC`; every time column **MUST** be `TIMESTAMPTZ`.
 3. Migrations **MUST** be versioned and applied automatically on start.
 4. Seed data **MUST** create Tenant A with plant `P-A` and Tenant B with plant `P-B`.
+5. Transactions **MUST** run at `READ COMMITTED` and take row locks in the order and mode of §5.5. No code path may lock an asset or assignment row `FOR UPDATE`.
+6. A transaction that PostgreSQL aborts with `40P01` (deadlock) or `40001` (serialisation failure) **MUST** be retried, at most three times, before it becomes `500 INTERNAL`.
 
 ---
 
@@ -482,7 +550,7 @@ flowchart TB
     AI -- Yes --> SI{"Source never used?"}:::decision
     SI -- No --> E409b("<b>409</b> SOURCE_IN_USE"):::reject
     SI -- Yes --> TX("Insert asset + assignment<br/>[now, open) in one transaction"):::persist
-    TX --> OK("<b>201</b> Created, status NO_READING"):::step
+    TX --> OK("<b>201</b> Created<br/>latest shows NO_READING"):::step
 ```
 
 **Contract.**
@@ -496,7 +564,8 @@ flowchart TB
 ```mermaid
 flowchart TB
     RCV("POST /telemetry/readings"):::step --> V{"Gateway token and<br/>payload valid?"}:::decision
-    V -- "No token" --> E401("<b>401</b>"):::reject
+    V -- "No token" --> E401("<b>401</b> UNAUTHENTICATED"):::reject
+    V -- "Operator token" --> E403("<b>403</b> FORBIDDEN"):::reject
     V -- "Bad payload" --> E400("<b>400</b> INVALID_REQUEST"):::reject
     V -- Yes --> FIND("Find assignment of source<br/>FOR SHARE"):::step
     FIND --> K{"Source known?"}:::decision
@@ -520,6 +589,9 @@ flowchart TB
 5. A late reading **MUST** be stored and **MUST NOT** become latest unless it is the newest by `measured_at`.
 6. `powerWatts = 0` **MUST** be accepted; negative **MUST** be `400`.
 7. `measuredAt` without a UTC offset **MUST** be `400`; with an offset it **MUST** be stored as the same instant.
+8. Checks **MUST** run in the order of the diagram, so each rejected reading gets one predictable code.
+9. Every rejected reading **MUST** be logged at `WARN` with its source ID, event ID, `measuredAt` and error code. A rejected reading is not stored.
+10. Only the gateway identity **MUST** be able to ingest; an operator token is `403 FORBIDDEN`.
 
 ### Flow C: Retrieve latest reading
 
@@ -542,17 +614,18 @@ flowchart TB
 2. Status **MUST** be computed per request from `clock.now()`; exactly five minutes **MUST** be `FRESH` (ADR-006).
 3. `powerKw` **MUST** be `power_watts / 1000` without rounding; the response **MUST** carry `asOf` (the clock time used).
 4. History **MUST** return every accepted reading of the asset from every source, ordered by `measured_at`, then `received_at`, then `id`, each with its `telemetrySourceId` and `eventId`.
+5. History **MUST** first resolve the asset with `WHERE tenant_id = :tenant AND asset_id = :asset` and return `404 NOT_FOUND` when it is absent. Only then does it run the readings query of §5.4, so `200` with an empty list means an asset of the caller's tenant that has no readings.
 
 ### Flow D: Replace inverter
 
 ```mermaid
 flowchart TB
-    RQ("POST /inverters/{assetId}/replace"):::step --> BEG("BEGIN; lock asset FOR UPDATE<br/>scoped to caller's tenant"):::step
+    RQ("POST /inverters/{assetId}/replace"):::step --> BEG("BEGIN; lock asset FOR NO KEY UPDATE<br/>scoped to caller's tenant"):::step
     BEG --> AS{"Asset found?"}:::decision
     AS -- No --> E404("<b>404</b> NOT_FOUND<br/>nothing changed"):::reject
     AS -- Yes --> SU{"New source never used?"}:::decision
     SU -- No --> E409("<b>409</b> SOURCE_IN_USE"):::reject
-    SU -- Yes --> LK("Lock active assignment FOR UPDATE<br/>T = clock.now()"):::step
+    SU -- Yes --> LK("Lock active assignment FOR NO KEY UPDATE<br/>T = clock.now()"):::step
     LK --> OK{"T > valid_from and no old reading<br/>measured at or after T?"}:::decision
     OK -- No --> E409c("<b>409</b> REPLACEMENT_CONFLICT"):::reject
     OK -- Yes --> CL("Close old: valid_to = T<br/>Open new: [T, open)"):::persist
@@ -573,11 +646,12 @@ sequenceDiagram
     API->>API: token → tenant A
     API->>AM: replace(A, "A1", "S4")
     AM->>DB: BEGIN
-    AM->>DB: SELECT asset WHERE tenant=A AND asset_id=A1 FOR UPDATE
+    AM->>DB: SELECT asset WHERE tenant=A AND asset_id=A1 FOR NO KEY UPDATE
     AM->>DB: S4 unused?
-    AM->>DB: SELECT active assignment FOR UPDATE
+    AM->>DB: SELECT active assignment FOR NO KEY UPDATE
     AM->>CLK: now()
     CLK-->>AM: T = 10:21
+    AM->>DB: any S1 reading measured at or after T?
     AM->>DB: UPDATE S1 SET valid_to = T
     AM->>DB: INSERT S4 [T, NULL)
     alt any step fails
@@ -592,11 +666,14 @@ sequenceDiagram
 
 **Contract.**
 
-1. Replacement **MUST** run in one transaction: lock asset, check, close old window at `T`, open new window at `T`, commit.
+1. Replacement **MUST** run in one transaction: lock asset, check, close old window at `T`, open new window at `T`, commit. Locks follow §5.5.
 2. `T` **MUST** be read from the clock after the locks are held.
-3. The asset ID **MUST NOT** change; history **MUST** keep readings of both sources.
-4. A denied, rejected or failed replacement **MUST** leave assets and assignments unchanged.
-5. Of two concurrent replacements of one asset, at most one **MUST** succeed at a given instant; the other gets `409`. There **MUST** never be two active assignments.
+3. Replacement **MUST** be refused with `409 REPLACEMENT_CONFLICT` when `T` is not after the active window's start, or when the old source already holds a reading measured at or after `T`. The conflict is temporary: the same request succeeds once the clock has passed that instant.
+4. The asset ID **MUST NOT** change; history **MUST** keep readings of both sources.
+5. A denied, rejected or failed replacement **MUST** leave assets and assignments unchanged.
+6. Of two concurrent replacements of one asset, at most one **MUST** succeed at a given instant; the other gets `409`. There **MUST** never be two active assignments.
+7. Checks **MUST** run in the order of the diagram: asset, then new source, then `T`. A request that breaks two rules gets the code of the first, so a source already in use is `409 SOURCE_IN_USE` even when `T` would also conflict.
+8. A unique-constraint violation on `telemetry_source_id` from a race (two requests claiming the same new source) **MUST** roll back and map to `409 SOURCE_IN_USE`, the same code as the pre-check.
 
 ---
 
@@ -615,7 +692,7 @@ sequenceDiagram
 | E-9 | Old source, measured at replacement time | Reject `422 OUTSIDE_ASSIGNMENT_WINDOW` | `valid_to` excluded | `05_replace`, fixture (`e6`) |
 | E-10 | New source, measured before replacement | Reject `422 OUTSIDE_ASSIGNMENT_WINDOW` | `valid_from` included, earlier excluded | `05_replace`, fixture (`e7`) |
 | E-11 | New source, measured at replacement time | Accept | `valid_from` included | `05_replace`, fixture (`e1` on S4) |
-| E-12 | Concurrent replacement requests | One succeeds, the other `409`; one active assignment | Asset row lock + partial unique index + `CHECK` | `nfr/consistency` |
+| E-12 | Concurrent replacement requests | At one instant, one succeeds and the other gets `409`. With a moving clock both may succeed in turn. Always exactly one active assignment | Asset row lock + partial unique index + `CHECK` | `nfr/consistency` |
 | E-13 | Replacement transaction fails | Roll back all changes | Single transaction | `nfr/consistency` (fault injection) |
 | E-14 | Reading measured before registration | Reject `422 OUTSIDE_ASSIGNMENT_WINDOW` | First window starts at registration | `02_ingest` |
 | E-15 | Unknown source | Reject `422 UNKNOWN_SOURCE` | No assignment row | `02_ingest`, `04_tenant_access` |
@@ -624,15 +701,19 @@ sequenceDiagram
 | E-18 | Same event sent 10 times at once | One row: 1 × `201`, 9 × `200` | Unique constraint | `nfr/consistency` |
 | E-19 | Replace with a source in use, retired, or already active | `409 SOURCE_IN_USE`; nothing changes | `UNIQUE (telemetry_source_id)` | `05_replace` |
 | E-20 | Late old-source reading after replacement | History updated; latest stays `NO_READING` | Latest uses active assignment only | `05_replace`, fixture |
-| E-21 | Two readings, same source, same `measured_at` | Latest is the later received | Tie-break `received_at`, `id` | Unit test |
+| E-21 | Two readings, same source, same `measured_at` | Latest is the later received | Tie-break `received_at`, `id` | Integration test |
 | E-22 | Same asset ID in another tenant | Allowed | `UNIQUE (tenant_id, asset_id)` | `01_register` (`@beyond-spec`) |
-| E-23 | Ingestion and replacement race | Serialised; stored readings always inside their window | `FOR SHARE` vs `FOR UPDATE`, `T` read after lock | Integration test |
+| E-23 | Ingestion and replacement race | Serialised without deadlock; stored readings always inside their window | `FOR SHARE` vs `FOR NO KEY UPDATE` in a fixed order (§5.5), `T` read after lock | Integration test |
+| E-24 | Replacement while the old source holds a reading measured at or after `T` (device clock ahead) | `409 REPLACEMENT_CONFLICT`; nothing changes; the retry succeeds once the clock passes that reading | Checked under lock before the window closes | `05_replace` (`@beyond-spec`) |
+| E-25 | Replacement at the instant the active window opened | `409 REPLACEMENT_CONFLICT`; nothing changes | `T > valid_from`, backed by the `CHECK` | `05_replace` (`@beyond-spec`), `nfr/consistency` |
+| E-26 | Operator token posts telemetry, or gateway token calls an operator endpoint | `403 FORBIDDEN`; nothing stored | Identity kind checked at the gate | `04_tenant_access`, `nfr/authentication` |
+| E-27 | PostgreSQL aborts a transaction (deadlock, serialisation failure) | Retried up to three times, then `500 INTERNAL` | Retry in the application layer | Integration test |
 
 ---
 
 ## 8. API contracts
 
-The API gives priority to correctness over UI. JSON over HTTP, UTF-8. Times are ISO-8601 with `Z` in responses.
+The API gives priority to correctness over UI. JSON over HTTP, UTF-8. Times in responses are ISO-8601 in UTC ending in `Z`: no fractional part when it is zero (`2026-01-15T10:08:00Z`), otherwise up to six digits with trailing zeros removed. Clients compare times as instants, not as strings.
 
 ### 8.1 Endpoints
 
@@ -644,11 +725,20 @@ The API gives priority to correctness over UI. JSON over HTTP, UTF-8. Times are 
 | `GET` | `/inverters/{assetId}/history` | operator | Reading history, oldest first | `200` |
 | `POST` | `/inverters/{assetId}/replace` | operator | Replace telemetry source | `200` |
 | `POST` | `/telemetry/readings` | gateway | Ingest one reading | `201` / `200` |
-| `GET` | `/health` | anyone | Liveness | `200` |
+| `GET` | `/health` | anyone | Readiness: `200` once the database is reachable and migrations are applied, `503` before | `200` |
 
-Authentication: `Authorization: Bearer <token>`. Operator tokens map to one tenant; the gateway token is a service identity with no tenant. Local tokens: `tenant-a-token`, `tenant-b-token`, `telemetry-gateway-token` (configuration, not code).
+Authentication: `Authorization: Bearer <token>`. Operator tokens map to one tenant; the gateway token is a service identity with no tenant. Operator endpoints accept operator tokens only and `/telemetry/readings` accepts the gateway token only; a valid token of the wrong kind is `403 FORBIDDEN`. Local tokens: `tenant-a-token`, `tenant-b-token`, `telemetry-gateway-token` (configuration, not code). The two tenant tokens are the spec's two test identities.
 
 ### 8.2 Payloads
+
+**Field rules.** A request that breaks one is `400 INVALID_REQUEST`. Unknown fields are ignored.
+
+| Field | Rule |
+| --- | --- |
+| `assetId`, `plantId`, `telemetrySourceId`, `newTelemetrySourceId`, `eventId` | 1 to 64 characters from `A–Z a–z 0–9 . _ -`. Case-sensitive, compared exactly. |
+| `measuredAt` | ISO-8601 date-time ending in `Z` or a numeric offset. Fractions finer than a microsecond are truncated. |
+| `powerWatts` | JSON integer from 0 to 1,000,000,000,000. No fractions, no strings. |
+| `powerKw` (responses) | JSON number equal to `powerWatts / 1000` exactly, at most three decimals, computed in decimal arithmetic. Clients compare it as a number: `40` and `40.0` are equal. |
 
 **Register** `POST /plants/P-A/inverters`
 
@@ -733,7 +823,8 @@ Every error body is `{ "code": "…", "message": "…" }`.
 | HTTP | `code` | When |
 | --- | --- | --- |
 | 400 | `INVALID_REQUEST` | Missing or malformed field, negative power, timestamp without offset |
-| 401 | `UNAUTHENTICATED` | Missing, unknown or wrong-kind token |
+| 401 | `UNAUTHENTICATED` | Missing or unknown token |
+| 403 | `FORBIDDEN` | Valid token of the wrong kind: an operator calling `/telemetry/readings`, or the gateway calling an operator endpoint. Never used for cross-tenant access. |
 | 404 | `NOT_FOUND` | Plant or asset not in the caller's tenant (or not existing) |
 | 409 | `ASSET_ID_TAKEN` | Asset ID already exists in the tenant |
 | 409 | `SOURCE_IN_USE` | Source ID was ever assigned |
@@ -742,14 +833,17 @@ Every error body is `{ "code": "…", "message": "…" }`.
 | 422 | `OUTSIDE_ASSIGNMENT_WINDOW` | Reading measured outside its source's window |
 | 422 | `FUTURE_MEASUREMENT` | Reading measured more than 30 s after server time |
 | 500 | `INTERNAL` | Unexpected failure; transaction rolled back |
+| 503 | `UNAVAILABLE` | `/health` while the database is unreachable or migrations are pending |
 
 ### 8.4 Test-support API (test profile only)
 
 | Method | Path | Body | Effect |
 | --- | --- | --- | --- |
-| `POST` | `/_test/reset` | — | Truncate data, re-seed tenants and plants, clear faults. |
-| `PUT` | `/_test/clock` | `{ "now": "2026-01-15T10:21:00Z" }` | Set the clock; it stays fixed until set again. |
+| `POST` | `/_test/reset` | — | Truncate data, re-seed tenants and plants, clear faults, release the clock. |
+| `PUT` | `/_test/clock` | `{ "now": "2026-01-15T10:21:00Z" }` | Pin the clock. It stays at that instant until pinned again or reset. |
 | `POST` | `/_test/faults` | `{ "point": "replacement.after-close-old" }` | Next replacement throws after closing the old window (one shot). |
+
+The test clock has two states. **Released** (on start and after a reset): it returns system UTC time, so a freshly deployed app behaves normally. **Pinned** (after `PUT /_test/clock`): it returns the pinned instant and does not tick. These endpoints need no token; they exist only in the test profile.
 
 ### 8.5 Implementation contract
 
@@ -757,10 +851,113 @@ Every error body is `{ "code": "…", "message": "…" }`.
 2. Cross-tenant access **MUST** return `404 NOT_FOUND`, never `403`.
 3. Every response **MUST** carry an `X-Request-Id` header.
 4. `/_test/*` **MUST** return `404` unless the test profile is active.
+5. Authentication and the identity-kind check **MUST** run before payload validation, so a caller without the right token learns nothing from a `400`. After them, validation of the payload and of path fields (`400`) **MUST** run before any lookup (`404`, `409`, `422`), on every endpoint.
 
 ---
 
-## 9. Architecture decision records
+## 9. Deployment and submission
+
+The spec asks for commands to deploy the app from a clean checkout, replay the fixture, and verify the expected results through the running app. This section fixes those commands and what runs behind them (ADR-009). There are two sets, and both are submission paths: **Compose mode** for a machine with Docker, and **local mode** for a machine with only Node.js 22. They run the same app code, migrations and feature files.
+
+### 9.1 Deployment view
+
+```mermaid
+flowchart LR
+    EV("<b>Evaluator</b><br/>Docker with Compose v2"):::actor
+    subgraph DC["DOCKER COMPOSE PROJECT"]
+        direction LR
+        ACC("<b>acceptance</b><br/>Cucumber runner, on demand"):::step
+        APP("<b>app</b><br/>Monolith, test profile, port 8080"):::module
+        DB[("<b>db</b><br/>PostgreSQL 16, named volume")]:::store
+        ACC -- "Business API + /_test" --> APP
+        APP --> DB
+    end
+    EV -- "compose up" --> APP
+    EV -- "compose run" --> ACC
+    EV -. "curl localhost:8080" .-> APP
+    class DC monolith
+```
+
+*Compose mode: three containers, one network. Only the app's port 8080 is published to the host.*
+
+| Service | Image | Starts | Role |
+| --- | --- | --- | --- |
+| `db` | `postgres:16` | with `compose up` | The single database. Healthy when it accepts connections. |
+| `app` | built from the repo | with `compose up`, after `db` is healthy | The monolith with `APP_PROFILE=test`. Applies migrations and seed data on start. Healthy when `GET /health` is `200`. |
+| `acceptance` | built from `acceptance/Dockerfile` | only with `compose run` (Compose profile `verify`) | Cucumber runner (cucumber-js on Node.js). Plays both the operators and the telemetry gateway. It is the simulator: it sends the synthetic readings. |
+
+**Local mode** runs the same three roles without containers: a real PostgreSQL from the `embedded-postgres` npm package on port 54329, the app as a Node process on port 8080, and cucumber-js on the host. Only the way the database and the processes start differs from Compose mode.
+
+The local deployment runs the **test profile** on purpose, in both modes. The fixture is written at fixed times, and only the test profile lets the caller pin the clock. Until someone pins it the clock follows system time (§8.4), so the deployed app also works for manual use. A fixture run leaves the clock pinned at 10:24 on the fixture day; `POST /_test/reset` releases it and clears the data.
+
+### 9.2 Commands
+
+Run from the repository root. Each command passes when its exit code is 0; L2 stays in the foreground and has passed once it prints that it is ready. Use Compose mode on a machine with Docker and local mode on a machine without it.
+
+**Compose mode.** Prerequisite: Docker with Compose v2.
+
+| # | Purpose | Command | What it does |
+| --- | --- | --- | --- |
+| 1 | Deploy | `docker compose up --build --wait` | Builds the app image, starts `db` and `app`, applies migrations and seed data, and returns when both are healthy. |
+| 2 | Replay the fixture and verify it | `docker compose run --rm acceptance fixture` | Runs `@fixture`: resets the app, sends the spec's rows in order at their arrival times, and asserts every expected result of both fixture tables through HTTP. |
+| 3 | Verify all other requirements | `docker compose run --rm acceptance` | Runs every scenario except `@performance`. |
+| 4 | Latency probe (optional) | `docker compose run --rm acceptance performance` | Runs `@performance` on its own. |
+| 5 | Tear down | `docker compose down --volumes` | Stops the containers and deletes the database volume. |
+
+**Local mode.** Prerequisite: Node.js 22 with npm. No Docker.
+
+| # | Purpose | Command | What it does |
+| --- | --- | --- | --- |
+| L1 | Install | `npm ci` | Installs the app, the acceptance runner (an npm workspace under `acceptance/`) and the embedded PostgreSQL binaries. Needs network access. |
+| L2 | Deploy | `npm run start:local` | Builds the app, starts embedded PostgreSQL on a fresh data directory, starts the app with `APP_PROFILE=test`, applies migrations and seed data, and prints that it is ready once `GET /health` is `200`. It stays in the foreground: run L3 to L5 in a second terminal. |
+| L3 | Replay the fixture and verify it | `npm run acceptance:local -- fixture` | The same run as command 2, against the app of L2 at `http://localhost:8080`. |
+| L4 | Verify all other requirements | `npm run acceptance:local` | Runs every scenario except `@performance`. |
+| L5 | Latency probe (optional) | `npm run acceptance:local -- performance` | Runs `@performance` on its own. |
+| L6 | Tear down | `Ctrl+C` in the terminal of L2 | Stops the app and embedded PostgreSQL. The next start deletes the data directory. |
+
+- **Replay and verify are one command.** The fixture's checks belong to moments: A3 has no reading at 10:10 and a stale one at 10:20. Verification must happen between replay steps, so one run does both.
+- **Results can be inspected by hand.** The runner resets the app before each scenario, never after. When command 2 or L3 ends, the app still holds the fixture's final state with the clock pinned at 10:24: `curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A1/history` returns the four readings of the spec's last table.
+- **`acceptance:local` attaches or starts.** When an app already answers `GET /health` with `200` at `APP_BASE_URL`, `npm run acceptance:local` runs against it and leaves it running, as in L3 to L5. When none answers, it starts embedded PostgreSQL and the app itself, runs the suite and stops both; the final state is then gone when the command ends.
+- **Ports in local mode.** The app listens on 8080 and embedded PostgreSQL on 54329 (`PORT` and `LOCAL_DB_PORT`, §9.3). A local start that finds either port taken fails at once with a message that names the port.
+- **Which set was run.** The quality gate in [AGENTS.md](../AGENTS.md) uses Compose mode when Docker is present and local mode otherwise. `README.md` says which set was run during the build; a set that could not be run there is marked unverified.
+- **Reports.** The runner prints each step with pass or fail and writes an HTML and a JSON report to `acceptance/reports/`. `compose.yaml` bind-mounts that folder into the runner, so the reports remain on the host after the container is removed. In local mode the runner writes there directly.
+
+### 9.3 Configuration
+
+All configuration is environment variables: set in `compose.yaml` in Compose mode, defaulted by the start script in local mode. Nothing is hard-coded; a value set in the environment wins over the default.
+
+| Variable | Local value | Meaning |
+| --- | --- | --- |
+| `APP_PROFILE` | `test` | `test` enables `/_test/*` and the settable clock. Any other value uses the system clock and `/_test/*` returns `404`. The app logs the active profile at start. |
+| `DATABASE_URL` | the `db` service; in local mode, the embedded PostgreSQL on `LOCAL_DB_PORT` | PostgreSQL connection. |
+| `PORT` | `8080` | Port the app listens on. |
+| `LOCAL_DB_PORT` (local mode only) | `54329` | Port of the embedded PostgreSQL. |
+| `TENANT_A_TOKEN`, `TENANT_B_TOKEN`, `GATEWAY_TOKEN` | `tenant-a-token`, `tenant-b-token`, `telemetry-gateway-token` | The three identities of §8.1. |
+| `FRESHNESS_WINDOW` | `PT5M` | Freshness threshold (ADR-006). |
+| `MAX_FUTURE_SKEW` | `PT30S` | Device clock tolerance (A-10). |
+| `APP_BASE_URL` (acceptance only) | `http://app:8080`; in local mode, `http://localhost:8080` | Where the runner finds the app. |
+
+### 9.4 Implementation stack
+
+The app is built in **TypeScript on Node.js 22** (ADR-011): Fastify for HTTP, `pg` with hand-written SQL, versioned SQL migrations applied on start, Vitest, StrykerJS and dependency-cruiser. The stack was the last open decision of the architecture phase.
+
+Nothing else in this document depends on the stack: the acceptance suite sees only HTTP. How to build the app, in what order, and the quality gate every change must pass are in [AGENTS.md](../AGENTS.md).
+
+### 9.5 Implementation contract
+
+1. The repository **MUST** contain a `compose.yaml` with exactly the services `db`, `app` and `acceptance` of §9.1.
+2. The commands of §9.2 **MUST** work as written from a clean checkout: the Compose-mode set on a machine with only Docker and Compose v2, the local-mode set on a machine with only Node.js 22 and npm. The top-level `README.md` **MUST** list both sets and **MUST** say which were run during the build and which were not.
+3. `docker compose up --build --wait` **MUST NOT** return before `GET /health` is `200`, and `npm run start:local` **MUST NOT** print that it is ready before then.
+4. The acceptance runner, in both modes, **MUST** reach the app only over HTTP and **MUST** exit non-zero when any step fails.
+5. The runner **MUST** reset the app before each scenario and **MUST NOT** reset it after the last one.
+6. Scenarios **MUST** run one at a time, in file order; they share one app and one clock.
+7. One `npm ci` at the repository root **MUST** install everything the local-mode commands need, the acceptance runner included.
+8. `npm run acceptance:local` **MUST** run against an app that already answers `GET /health` with `200` at `APP_BASE_URL` and **MUST** leave that app running. When none answers, it **MUST** start embedded PostgreSQL and the app itself and stop both when the run ends.
+9. A local start **MUST** use a fresh database, and **MUST** fail with a message naming the port when the app's or the database's port is already taken.
+
+---
+
+## 10. Architecture decision records
 
 | ADR | Decision | One-line reason |
 | --- | --- | --- |
@@ -772,18 +969,26 @@ Every error body is `{ "code": "…", "message": "…" }`.
 | [ADR-006](adr/ADR-006-freshness-at-query-time.md) | Calculate freshness at query time | Status depends on now; storing it would go stale. |
 | [ADR-007](adr/ADR-007-injectable-clock.md) | Use an injectable clock | Deterministic fixture replay over HTTP. |
 | [ADR-008](adr/ADR-008-tenant-scoped-access.md) | Enforce tenant-scoped access | Shared DB, tenant from token, 404 across tenants. |
+| [ADR-009](adr/ADR-009-compose-deployment-and-verification.md) | Deploy with Docker Compose, verify with the acceptance suite | One prerequisite, Docker or else Node.js; one source of truth for the fixture. |
+| [ADR-010](adr/ADR-010-row-lock-ordering.md) | Serialise replacement and ingestion with ordered row locks | No reading outside its window, and no deadlock. |
+| [ADR-011](adr/ADR-011-typescript-node-stack.md) | Build the app in TypeScript on Node.js | One toolchain with the acceptance runner; raw SQL keeps the locks visible. |
 
 ---
 
-## 10. Traceability
+## 11. Traceability
 
-| Spec requirement | FR | Flow | Edge cases | ADR | Feature |
+| Spec requirement | FR / NFR | Flow | Edge cases | ADR | Feature |
 | --- | --- | --- | --- | --- | --- |
 | 1. Register | FR-1 | A | E-14, E-19, E-22 | 003, 008 | `01_register` |
 | 2. Latest and history | FR-2 | B, C | E-4, E-21 | 005 | `02_ingest`, `03_monitor` |
 | 3. Freshness | FR-3 | C | E-1, E-5, E-6 | 006, 007 | `03_monitor` |
 | 4. Duplicates and late | FR-4 | B | E-2, E-3, E-4, E-18 | 004 | `02_ingest`, `nfr/consistency` |
-| 5. Tenant access | FR-5 | A, C, D | E-7 | 008 | `04_tenant_access` |
-| 6. Replace | FR-6 | D | E-8 to E-13, E-19, E-23 | 001, 003 | `05_replace`, `nfr/consistency` |
+| 5. Tenant access | FR-5 | A, C, D | E-7, E-26 | 008 | `04_tenant_access` |
+| 6. Replace | FR-6 | D | E-8 to E-13, E-19, E-23 to E-25, E-27 | 001, 003, 010 | `05_replace`, `nfr/consistency` |
 | 7. Monitoring after replacement | FR-7 | C | E-20 | 005 | `05_replace` |
-| Fixture | all | all | — | — | `fixture/assessment_fixture` |
+| Fixture, both tables | all | all | — | — | `fixture/assessment_fixture` |
+| Fixture: controllable clock | NFR-6 | — | — | 007 | every feature that depends on time (`the clock is …`) |
+| Intro: local app, API or screen | NFR-7 | — | — | 001, 009 | §8, §9 |
+| Intro: synthetic data, simulated readings | — | B | — | 009 | `readings arrive:` steps, sent by the acceptance runner (§9.1) |
+| Intro: two test identities, one per tenant | NFR-2 | — | E-26 | 008 | `04_tenant_access`, `nfr/authentication` |
+| Submission: deploy, replay, verify | NFR-7 | — | — | 009 | §9.2 commands 1 and 2 (Compose mode), L1 to L3 (local mode) |

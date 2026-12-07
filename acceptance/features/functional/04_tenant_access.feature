@@ -29,3 +29,12 @@ Feature: Tenant isolation
       | arrival | source | event | measured | watts | expect   | code           |
       | 10:22   | S1     | e2    | 10:22    | 1000  | accepted |                |
       | 10:22   | S4     | e3    | 10:22    | 1000  | rejected | UNKNOWN_SOURCE |
+
+  @beyond-spec
+  Scenario: A tenant identity cannot post readings
+    Given the clock is 10:10
+    When Tenant B sends a reading for S1 as e9 measured 10:09 with 99000 W
+    Then it is rejected with 403 FORBIDDEN
+    And history of A1 is:
+      | measured | source | event | kW |
+      | 10:08    | S1     | e1    | 40 |

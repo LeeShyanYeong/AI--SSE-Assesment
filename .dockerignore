@@ -1,0 +1,12 @@
+.git
+.claude
+.vscode
+**/node_modules
+dist
+coverage
+reports
+.stryker-tmp
+.local
+acceptance/reports
+architecture
+spec

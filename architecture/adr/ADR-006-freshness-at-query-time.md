@@ -1,7 +1,7 @@
 # ADR-006: Calculate freshness at query time
 
 - **Status:** Accepted, 2026-12-07
-- **Blueprint:** §3 K-5, §6 Flow C
+- **Blueprint:** §3 K-3, §6 Flow C
 
 ## Context
 
@@ -20,7 +20,7 @@ Never store freshness. Compute it in the Monitoring module on each request:
 - Age is measured from **measurement time**, not arrival time.
 - `now` comes from the injectable clock (ADR-007) and is returned as `asOf` in the response.
 - A slightly future `measured_at` (within skew tolerance) has a negative age and is `FRESH`.
-- The threshold is configuration (`monitoring.freshness-window`, default `PT5M`).
+- The threshold is configuration (`FRESHNESS_WINDOW`, default `PT5M`; blueprint §9.3).
 
 ## Alternatives considered
 

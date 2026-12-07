@@ -16,12 +16,14 @@ Use **PostgreSQL** as the single store, and let it enforce the invariants:
 | A telemetry source is used once, ever | `UNIQUE (telemetry_source_id)` on `telemetry_source_assignments` |
 | One active source per asset | Partial unique index `ON (asset_pk) WHERE valid_to IS NULL` |
 | Windows are not empty | `CHECK (valid_to IS NULL OR valid_to > valid_from)` |
+| Windows of one asset never overlap | `EXCLUDE USING gist (asset_pk WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)` (needs the bundled `btree_gist` extension) |
 | An event is stored once per source | `UNIQUE (telemetry_source_id, event_id)` on `telemetry_readings` |
 | Power is not negative | `CHECK (power_watts >= 0)` |
 | Rows never point across tenants | Composite foreign keys that include `tenant_id` |
-| Replacement is atomic | One transaction with `SELECT … FOR UPDATE` |
+| A reading's asset and source are those of its assignment | Composite foreign key `(assignment_id, asset_pk, telemetry_source_id)` |
+| Replacement is atomic | One transaction with `SELECT … FOR NO KEY UPDATE` (ADR-010) |
 
-Timestamps use `TIMESTAMPTZ` and the session time zone is `UTC` (ADR-007, assumption A-2).
+Timestamps use `TIMESTAMPTZ` and the session time zone is `UTC` (ADR-007, assumption A-2). Transactions run at `READ COMMITTED`, the default.
 
 ## Alternatives considered
 
@@ -33,9 +35,10 @@ Timestamps use `TIMESTAMPTZ` and the session time zone is `UTC` (ADR-007, assump
 ## Consequences
 
 - **Good:** invariants hold even if application code has a bug or two requests race.
-- **Good:** one engine for local runs and tests (Testcontainers or Docker Compose).
+- **Good:** one engine for local runs and tests (Docker Compose, ADR-009).
 - **Cost:** readings history grows without bound; acceptable because retention is out of scope (A-5). Partition `telemetry_readings` by month when volume grows.
+- **Cost:** `GET /history` returns an asset's whole history (A-14). Add paging and a time filter before partitioning.
 
 ## Revisit when
 
-Readings exceed what one indexed table serves within the NFR latency targets.
+Readings exceed what one indexed table serves within the NFR latency targets, or one asset's history no longer fits one response.
