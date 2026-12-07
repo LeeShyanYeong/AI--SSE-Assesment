@@ -1,0 +1,124 @@
+/*
+  Diagram look for the architecture blueprint in the VS Code Markdown preview.
+  Loaded through "markdown.styles" in .vscode/settings.json. Agents implementing
+  the blueprint can ignore this file: it changes how diagrams look, not what they say.
+
+  Diagram classes (set in the .md with :::name or "class X name"):
+    actor, step     caller or plain process box
+    api, gate       full-width request pipeline bars
+    module          domain module
+    store           database
+    decision        yes/no diamond
+    reject, persist outcome boxes
+    monolith        the dashed system boundary (a subgraph)
+    wide, mid       width helpers for boxes in one column
+
+  Edges: ==> thick = a module writes (owns) a table; -.-> dotted = reads or test-only calls.
+  Sequence, ER, state and gantt diagrams are styled by Mermaid's own classes further down.
+*/
+
+/* Type */
+.nodeLabel,
+.edgeLabel { font-family: "Segoe UI", system-ui, -apple-system, sans-serif !important; font-size: 13px !important; color: #0d0d0d !important; }
+.nodeLabel b { font-size: 14.5px; font-weight: 600; }
+.cluster-label .nodeLabel { font-size: 14px !important; font-weight: 600; letter-spacing: .02em; }
+
+/* Widths: boxes in one row or column share a width, as in the reference drawings */
+.actor .nodeLabel,
+.module .nodeLabel,
+.store .nodeLabel,
+.mid .nodeLabel { display: inline-block; min-width: 190px; }
+.api .nodeLabel,
+.gate .nodeLabel { display: inline-block; min-width: 425px; }
+.wide .nodeLabel { display: inline-block; min-width: 260px; }
+
+/* Shapes (light) */
+.node :is(rect, path, polygon) { stroke-width: 1.5px !important; }
+.node.actor :is(rect, path, polygon),
+.node.step :is(rect, path, polygon)     { fill: #f3f4f6 !important; stroke: #94a3b8 !important; }
+.node.api :is(rect, path, polygon)      { fill: #e7e9ed !important; stroke: #94a3b8 !important; }
+.node.gate :is(rect, path, polygon)     { fill: #eeeff2 !important; stroke: #94a3b8 !important; }
+.node.module :is(rect, path, polygon)   { fill: #e8effa !important; stroke: #7aaaf8 !important; }
+.node.store :is(rect, path, polygon)    { fill: #e2f2f0 !important; stroke: #0d9488 !important; }
+.node.decision :is(rect, path, polygon) { fill: #f9f0e6 !important; stroke: #d97706 !important; }
+.node.reject :is(rect, path, polygon)   { fill: #f9eded !important; stroke: #dc2626 !important; }
+.node.persist :is(rect, path, polygon)  { fill: #dfefed !important; stroke: #0d9488 !important; }
+.node.reject .nodeLabel b { color: #dc2626; font-weight: 400; }
+
+.cluster.monolith rect { fill: #fafafb !important; stroke: #64748b !important; stroke-width: 1.5px !important; stroke-dasharray: 6 4 !important; rx: 10px; ry: 10px; }
+
+/* Connectors */
+.flowchart-link { stroke: #94a3b8 !important; stroke-width: 1.5px !important; }
+.marker, .marker path { fill: #94a3b8 !important; stroke: #94a3b8 !important; }
+.edgeLabel, .labelBkg { background-color: #ffffff !important; }
+
+/* Edge labels and dotted (read) / thick (write) edges */
+.edgeLabel p, .edgeLabel span { font-size: 12px !important; color: #555555 !important; }
+.flowchart-link.edge-pattern-dotted { stroke-dasharray: 4 4 !important; }
+.flowchart-link.edge-thickness-thick { stroke: #7aaaf8 !important; stroke-width: 2.5px !important; }
+.cluster:not(.monolith) rect { fill: #fafafb !important; stroke: #cbd5e1 !important; stroke-dasharray: 4 4 !important; rx: 8px; ry: 8px; }
+
+/* Sequence diagrams */
+rect.actor, .actor-man circle, .actor-man line { fill: #e8effa !important; stroke: #7aaaf8 !important; stroke-width: 1.5px !important; }
+text.actor > tspan, text.actor { font-family: "Segoe UI", system-ui, sans-serif !important; font-weight: 600 !important; fill: #0d0d0d !important; }
+.actor-line { stroke: #94a3b8 !important; stroke-dasharray: 4 4 !important; }
+.messageLine0, .messageLine1 { stroke: #64748b !important; stroke-width: 1.5px !important; }
+#arrowhead path, .arrowheadPath { fill: #64748b !important; stroke: #64748b !important; }
+.messageText { font-family: "Segoe UI", system-ui, sans-serif !important; font-size: 13px !important; fill: #0d0d0d !important; }
+.labelBox { fill: #f9f0e6 !important; stroke: #d97706 !important; }
+.labelText, .labelText > tspan, .loopText, .loopText > tspan { fill: #0d0d0d !important; font-size: 12px !important; }
+.loopLine { stroke: #d97706 !important; stroke-dasharray: 4 3 !important; }
+.sequenceNumber { fill: #ffffff !important; }
+circle.sequenceNumber, marker#sequencenumber circle { fill: #64748b !important; }
+
+/* Entity-relationship diagrams */
+.er.entityBox, g.label + rect, [id^="entity-"] > rect:first-of-type { fill: #ffffff !important; stroke: #0d9488 !important; stroke-width: 1.5px !important; }
+.er.attributeBoxOdd, .row-rect-odd path, .row-rect-odd rect { fill: #ffffff !important; }
+.er.attributeBoxEven, .row-rect-even path, .row-rect-even rect { fill: #f2f8f7 !important; }
+.er.relationshipLine, .relationshipLine { stroke: #64748b !important; stroke-width: 1.5px !important; }
+.er.relationshipLabel, .relationshipLabel { fill: #555555 !important; }
+
+/* State diagrams */
+.statediagram-state rect.basic, .statediagram-state .label-container { fill: #e8effa !important; stroke: #7aaaf8 !important; stroke-width: 1.5px !important; }
+.transition { stroke: #94a3b8 !important; stroke-width: 1.5px !important; }
+.stateLabel .nodeLabel, .edgeLabel .label { color: #0d0d0d !important; }
+
+/* Gantt (source assignment timeline) */
+.grid .tick line { stroke: #e5e5e5 !important; }
+.grid .tick text, .sectionTitle { font-family: "Segoe UI", system-ui, sans-serif !important; fill: #555555 !important; }
+.task.done0, .task.done1, .task.done2, .task.done3 { fill: #e8effa !important; stroke: #7aaaf8 !important; }
+.task.active0, .task.active1, .task.active2, .task.active3 { fill: #dfefed !important; stroke: #0d9488 !important; }
+.milestone { fill: #0d9488 !important; stroke: #0d9488 !important; }
+.milestone.crit, .crit { fill: #f9eded !important; stroke: #dc2626 !important; }
+.taskText, .taskTextOutsideRight, .taskTextOutsideLeft { fill: #0d0d0d !important; font-size: 12px !important; }
+.section0, .section2 { fill: #fafafb !important; }
+.section1, .section3 { fill: #ffffff !important; }
+
+/* Dark editor themes: the same diagram at night */
+.vscode-dark .edgeLabel p, .vscode-dark .edgeLabel span { color: #a7adb6 !important; }
+.vscode-dark .cluster:not(.monolith) rect { fill: #1b1d20 !important; stroke: #3a3f46 !important; }
+.vscode-dark rect.actor, .vscode-dark .statediagram-state rect.basic, .vscode-dark .statediagram-state .label-container { fill: #192b40 !important; stroke: #4789e8 !important; }
+.vscode-dark text.actor, .vscode-dark text.actor > tspan, .vscode-dark .messageText, .vscode-dark .taskText, .vscode-dark .labelText, .vscode-dark .loopText { fill: #e8eaed !important; }
+.vscode-dark .messageLine0, .vscode-dark .messageLine1, .vscode-dark .relationshipLine { stroke: #8491a5 !important; }
+.vscode-dark .labelBox { fill: #33261a !important; }
+.vscode-dark .er.entityBox, .vscode-dark .row-rect-odd path, .vscode-dark .row-rect-odd rect { fill: #1b1e22 !important; }
+.vscode-dark .er.attributeBoxEven, .vscode-dark .row-rect-even path, .vscode-dark .row-rect-even rect { fill: #192f2c !important; }
+.vscode-dark .section0, .vscode-dark .section2, .vscode-dark .section1, .vscode-dark .section3 { fill: #1b1d20 !important; }
+.vscode-dark .task.done0, .vscode-dark .task.done1 { fill: #192b40 !important; }
+.vscode-dark .task.active0, .vscode-dark .task.active1 { fill: #192f2c !important; }
+.vscode-dark .nodeLabel,
+.vscode-dark .edgeLabel { color: #e8eaed !important; }
+.vscode-dark .node.actor :is(rect, path, polygon),
+.vscode-dark .node.step :is(rect, path, polygon)     { fill: #202124 !important; stroke: #94a3b8 !important; }
+.vscode-dark .node.api :is(rect, path, polygon)      { fill: #25282c !important; stroke: #8491a5 !important; }
+.vscode-dark .node.gate :is(rect, path, polygon)     { fill: #222428 !important; stroke: #8491a5 !important; }
+.vscode-dark .node.module :is(rect, path, polygon)   { fill: #192b40 !important; stroke: #4789e8 !important; }
+.vscode-dark .node.store :is(rect, path, polygon),
+.vscode-dark .node.persist :is(rect, path, polygon)  { fill: #192f2c !important; stroke: #26998e !important; }
+.vscode-dark .node.decision :is(rect, path, polygon) { fill: #33261a !important; stroke: #d97706 !important; }
+.vscode-dark .node.reject :is(rect, path, polygon)   { fill: #3a1d1d !important; stroke: #ef4444 !important; }
+.vscode-dark .node.reject .nodeLabel b { color: #f87171; }
+.vscode-dark .cluster.monolith rect { fill: #1b1d20 !important; stroke: #94a3b8 !important; }
+.vscode-dark .flowchart-link { stroke: #8491a5 !important; }
+.vscode-dark .marker, .vscode-dark .marker path { fill: #8491a5 !important; stroke: #8491a5 !important; }
+.vscode-dark .edgeLabel, .vscode-dark .labelBkg { background-color: #1f1f1f !important; }

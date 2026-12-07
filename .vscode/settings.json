@@ -1,0 +1,4 @@
+{
+  // Diagram look for blueprint/*.md in the Markdown preview. The .md files hold structure only.
+  "markdown.styles": ["blueprint/mermaid-theme.css"]
+}

@@ -1,0 +1,3 @@
+.claude/
+acceptance/node_modules/*
+acceptance/reports/*
