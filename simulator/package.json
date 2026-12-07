@@ -1,0 +1,17 @@
+{
+  "name": "inverter-telemetry-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Telemetry simulator: plays the telemetry gateway and posts synthetic inverter readings to a running app over HTTP. Standalone, no dependencies.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0 <23 || >=24"
+  },
+  "bin": {
+    "inverter-telemetry-simulator": "simulate.mjs"
+  },
+  "scripts": {
+    "start": "node simulate.mjs",
+    "test": "node --test"
+  }
+}
