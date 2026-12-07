@@ -16,7 +16,7 @@ Store each source-to-asset link as a row in `telemetry_source_assignments` with 
 - Replacement closes the active window and opens the next at the **same instant** `T` (the server clock at replacement). The windows touch and never overlap, so every instant belongs to at most one source.
 - Ingestion resolves a reading by `(telemetry_source_id, measured_at)`, never by "the asset's current source".
 - A source ID is assigned at most once, ever: once retired it cannot be reused.
-- Replacement is refused with `409 REPLACEMENT_CONFLICT` when it would break a window: `T` is not after the active window's start (the old window would be empty), or the old source already holds a reading measured at or after `T` (that reading would fall outside its window). Both are temporary; the request succeeds once the clock has moved on.
+- Replacement is refused with `409 REPLACEMENT_CONFLICT` when it would break a window: `T` is not after the active window's start (the old window would be empty), or the old source already holds a reading measured at or after `T` (that reading would fall outside its window). For a single reading both are temporary; the request succeeds once the clock has moved on. The exception is a source that keeps reporting ahead of the clock (see the last cost below).
 - Instants are truncated to microseconds before they are compared or stored, so a boundary means the same in memory and in the database.
 
 ## Alternatives considered
@@ -32,7 +32,7 @@ Store each source-to-asset link as a row in `telemetry_source_assignments` with 
 - **Good:** each boundary case in the spec falls out of one comparison: `valid_from <= measured_at < valid_to`.
 - **Good:** the full source history of an asset is queryable.
 - **Cost:** queries join through the assignment table; one extra indexed lookup per reading.
-- **Cost:** a device clock running ahead holds up a replacement. For one reading the delay is at most the skew tolerance, 30 seconds (A-10). A source that keeps reporting with a lead larger than its reporting interval keeps the replacement refused for as long as it reports: stop the old source, or wait until it stops, before replacing it. Found by exploratory testing (`BUILD_LOG.md`, finding X-6).
+- **Cost:** a device clock running ahead holds up a replacement. For one reading the delay is at most the skew tolerance, 30 seconds (A-10). A source that keeps reporting with a lead larger than its reporting interval keeps the replacement refused for as long as it reports: stop the old source, or wait until it stops, before replacing it. Found by exploratory testing (`BUILD_LOG.md`, finding X-6). The owner accepted this cost on 2026-12-08; the alternative, moving the replacement instant to just after the newest old reading, was set aside.
 
 ## Verified by
 

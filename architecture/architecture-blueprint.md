@@ -668,7 +668,7 @@ sequenceDiagram
 
 1. Replacement **MUST** run in one transaction: lock asset, check, close old window at `T`, open new window at `T`, commit. Locks follow §5.5.
 2. `T` **MUST** be read from the clock after the locks are held.
-3. Replacement **MUST** be refused with `409 REPLACEMENT_CONFLICT` when `T` is not after the active window's start, or when the old source already holds a reading measured at or after `T`. The conflict is temporary: the same request succeeds once the clock has passed that instant.
+3. Replacement **MUST** be refused with `409 REPLACEMENT_CONFLICT` when `T` is not after the active window's start, or when the old source already holds a reading measured at or after `T`. For one reading the conflict is temporary: the same request succeeds once the clock has passed that instant. A source that keeps reporting ahead of the clock by more than its reporting interval keeps the conflict for as long as it reports; stop it, or wait until it stops, before replacing it (ADR-003).
 4. The asset ID **MUST NOT** change; history **MUST** keep readings of both sources.
 5. A denied, rejected or failed replacement **MUST** leave assets and assignments unchanged.
 6. Of two concurrent replacements of one asset, at most one **MUST** succeed at a given instant; the other gets `409`. There **MUST** never be two active assignments.
@@ -736,7 +736,7 @@ Authentication: `Authorization: Bearer <token>`. Operator tokens map to one tena
 | Field | Rule |
 | --- | --- |
 | `assetId`, `plantId`, `telemetrySourceId`, `newTelemetrySourceId`, `eventId` | 1 to 64 characters from `A–Z a–z 0–9 . _ -`. Case-sensitive, compared exactly. |
-| `measuredAt` | ISO-8601 date-time ending in `Z` or a numeric offset. Fractions finer than a microsecond are truncated. |
+| `measuredAt` | ISO-8601 date-time in the RFC 3339 form `YYYY-MM-DDThh:mm:ss`, with an optional fraction, ending in `Z` or an offset written `±hh:mm`. Any other form is `400`, including an offset written `+0800` or `+08` and a time without seconds. Fractions finer than a microsecond are truncated. |
 | `powerWatts` | JSON integer from 0 to 1,000,000,000,000. No fractions, no strings. |
 | `powerKw` (responses) | JSON number equal to `powerWatts / 1000` exactly, at most three decimals, computed in decimal arithmetic. Clients compare it as a number: `40` and `40.0` are equal. |
 
