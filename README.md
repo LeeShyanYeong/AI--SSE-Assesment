@@ -15,7 +15,7 @@ npm ci
 npm run start:all
 ```
 
-`npm ci` takes about 4 minutes and ends with `added 504 packages`. `npm run start:all` starts PostgreSQL, the app and a web UI, then prints:
+`npm ci` takes 3 to 4 minutes and ends with `added 504 packages`. `npm run start:all` starts PostgreSQL, the app and a web UI, then prints:
 
 ```text
 Ready: the app answers GET http://localhost:8080/health with 200, and the UI is up.
@@ -35,7 +35,7 @@ Open a second terminal in the same folder and run:
 npm run demo
 ```
 
-The demo drives the [telemetry simulator](simulator/README.md) against the running app. It works in any shell. It checks each answer through the API, prints `PASS` or `FAIL` for each check, and stops at the first failure.
+The demo drives the [telemetry simulator](simulator/README.md) against the running app. It works in any shell. It checks each answer through the API, prints `PASS` or `FAIL` for each check, and stops at the first failure. Its IDs carry a tag that is new on every run, for example `A1-9g48` and `S1-9g48`. The table below leaves the tag out.
 
 | Step | What happens | Spec |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ It ends with `DEMO PASSED: all 41 checks in 13 steps passed.` and exit code 0. E
   PASS  simulator exit code 1, as expected for a rejection
 ```
 
-Each run adds a new tag to its IDs (`A1-9g48`, `S1-9g48`, ...), so you can run the demo again against the same app. To see its inverters in the web UI, choose Tenant A and use "Show an existing inverter". `npm run demo -- --stale` also waits 5 minutes without readings and checks that the status turns `STALE` (Req. 3).
+Because of the tag, you can run the demo again against the same app. To see its inverters in the web UI, choose Tenant A and use "Show an existing inverter". `npm run demo -- --stale` also waits 5 minutes without readings and checks that the status turns `STALE` (Req. 3).
 
 ### 3. Simulate your own data
 
@@ -103,7 +103,7 @@ curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A
 
 In Windows PowerShell, type `curl.exe` instead of `curl`. The replay leaves the app's clock pinned at 10:24 on the fixture day. Stop the app (`Ctrl+C`) and run `npm run start:all` again before you simulate more data. Otherwise the simulator gets `422 FUTURE_MEASUREMENT`, and the demo's first step fails its clock check.
 
-### 5. Run the quality gate (about 13 minutes)
+### 5. Run the quality gate (10 to 15 minutes)
 
 Stop the app first (`Ctrl+C` in its terminal). The gate starts its own copy of the app and refuses to run beside one.
 
@@ -116,7 +116,7 @@ It runs five stages and stops at the first failure:
 1. Build: lint, types, module boundaries and compile.
 2. Unit tests.
 3. Coverage of the critical paths.
-4. Mutation testing, which takes about 7 minutes.
+4. Mutation testing, which takes 6 to 7 minutes.
 5. Integration tests, then every acceptance scenario.
 
 It ends with `GATE PASSED: all five stages are green. Stage 5 mode: local.` and exit code 0.
