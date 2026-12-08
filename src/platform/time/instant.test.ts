@@ -294,14 +294,28 @@ describe('formatInstant', () => {
         days.push(day);
       }
     }
+    // Compare with plain === and assert once at the end: about 127,000 separate expect()
+    // calls made this test slow enough to exceed Vitest's timeout under coverage on slower
+    // machines. Every day is still checked, and every mismatch is reported.
+    const mismatches: string[] = [];
     for (const day of days) {
       const instant = BigInt(day) * MICROS_PER_DAY + 45_296_789_012n; // 12:34:56.789012
       const milliseconds = Number((instant - 12n) / MICROS_PER_MILLISECOND); // exact division
       const expected = new Date(milliseconds).toISOString().replace('.789Z', '.789012Z');
-      expect(formatInstant(instant)).toBe(expected);
-      expect(parseInstant(expected)).toBe(instant);
+      const formatted = formatInstant(instant);
+      if (formatted !== expected) {
+        mismatches.push(`formatInstant(${instant}n) = ${formatted}, expected ${expected}`);
+      }
+      const parsed = parseInstant(expected);
+      if (parsed !== instant) {
+        mismatches.push(`parseInstant(${expected}) = ${String(parsed)}, expected ${instant}n`);
+      }
     }
-  });
+    expect(days.length).toBeGreaterThan(63_000);
+    expect(mismatches).toEqual([]);
+    // ~64,000 dates under coverage instrumentation: allow more than Vitest's 5 s default on a
+    // slow or busy machine. This changes no check; it only stops a slow run reading as a failure.
+  }, 30_000);
 });
 
 describe('fromEpochMilliseconds', () => {
