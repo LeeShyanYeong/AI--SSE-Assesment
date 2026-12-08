@@ -24,7 +24,7 @@ The app is built: milestones M0 to M7 are done. The status line of [README.md](R
 | change the schema or add a migration | Blueprint §5.2, §5.3, §5.6 | ADR-002 |
 | add or change behaviour, or write step definitions | [bdd-workflow](docs/agents/bdd-workflow.md) and [acceptance/README.md](acceptance/README.md) | The feature file that blueprint §11 names |
 | run the app or the suite, or touch Docker, Compose, ports, dependencies or `scripts/` | [run-modes](docs/agents/run-modes.md): install, Compose mode, local mode | Blueprint §9, ADR-009, ADR-011 |
-| run the gate, or fix a failing stage, a coverage gap or a surviving mutant | [gate](docs/agents/gate.md) | |
+| run the gate, fix a failing stage, a coverage gap or a surviving mutant, or touch `.github/workflows/` | [gate](docs/agents/gate.md): the five stages, and Dev CI | |
 | end a session | [handoff](docs/agents/handoff.md) | |
 | question a requirement or the design | The [spec](spec/AI%20-%20SSE%20Assessment.md) (67 lines) and the blueprint section | The ADR, then "When to stop and ask" below |
 
@@ -44,7 +44,7 @@ The app is built: milestones M0 to M7 are done. The status line of [README.md](R
 
 | Path | Rule |
 | --- | --- |
-| `src/`, `db/`, `test/`, `acceptance/steps/`, `acceptance/support/`, build and Compose files | Yours to write. |
+| `src/`, `db/`, `test/`, `acceptance/steps/`, `acceptance/support/`, build, Compose and CI files | Yours to write. |
 | `README.md` | List both command sets of blueprint §9.2, Compose mode and local mode. Say for each set whether you ran it in this build and saw it pass; mark a set you could not run as unverified (Compose mode on a machine without Docker). Update the status line when the gate is green. |
 | `acceptance/features/` | Do not change existing scenarios. You may add a scenario for behaviour you add, using only the step phrases in `acceptance/README.md`. |
 | `architecture/` | Do not change contracts to fit the code. A new design decision needs a new ADR and a matching blueprint edit, proposed in your report first. |

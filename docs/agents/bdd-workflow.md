@@ -11,7 +11,7 @@ A scenario proves something only if it failed before the behaviour existed. For 
 3. A scenario that passes before its behaviour is implemented is a defect in the step definition unless an earlier milestone already built that behaviour. Say which in the log.
 4. **Green.** Write unit tests for the domain rules, implement, run the features again, and record the green run the same way.
 
-`BUILD_LOG.md` at the repository root is the record of the build: one section per milestone with the red run, the green run and the gate numbers. Append to it; do not rewrite earlier sections. It is listed in `.gitignore`, so it stays out of commits.
+`BUILD_LOG.md` at the repository root is the record of the build: one section per milestone with the red run, the green run and the gate numbers. Append to it; do not rewrite earlier sections. It is listed in `.gitignore`, so it stays out of commits and a new clone or worktree starts without one: create it there. Never link to it from a committed document. The log of milestones M0 to M7 is in the history: `git show 64888b8:BUILD_LOG.md`.
 
 ## Working order
 

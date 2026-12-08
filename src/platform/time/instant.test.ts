@@ -280,7 +280,10 @@ describe('formatInstant', () => {
     expect(() => formatInstant(MAX_INSTANT + 1n)).toThrow(RangeError);
   });
 
-  it('agrees with an independent calendar and round-trips through parseInstant', () => {
+  // About 64,000 days, formatted and parsed: some 4 s on the build machine,
+  // more under coverage or on a busy or slower machine (CI). The default
+  // limit of 5 s made it fail by load alone, so it has its own limit.
+  it('agrees with an independent calendar and round-trips through parseInstant', { timeout: 60_000 }, () => {
     const firstDay = Number(MIN_INSTANT / MICROS_PER_DAY);
     const lastDay = Number(MAX_INSTANT / MICROS_PER_DAY);
     const days: number[] = [];
