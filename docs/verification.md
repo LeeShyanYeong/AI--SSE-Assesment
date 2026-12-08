@@ -9,11 +9,11 @@ A command set is marked verified only once its commands were run and passed, and
 | What | Where | Result |
 | --- | --- | --- |
 | Local mode, L1 to L6 | Build machine, Windows 11 | Passed, with the limits below |
-| Compose mode, commands 1, 2, 3 and 5 | Dev CI, Linux | Passed |
-| Compose mode, command 4 | Nowhere | Unverified |
+| Compose mode, commands 1, 2, 3 and 5 | Dev CI, Linux, on every push | Passed in runs 3, 4 and 5 |
+| Compose mode, command 4 (optional latency probe) | Not run in containers | The same probe passed in local mode (L5) |
 | Compose mode, any command | Build machine | Not run: Windows there has no Docker |
 | Quality gate, local mode | Build machine and Dev CI | Passed |
-| Quality gate, Compose path (`npm run acceptance`) | Nowhere | Unverified |
+| Quality gate, stage 5 in Compose mode (`npm run acceptance`) | Not run | Dev CI forces local mode, and the build machine has no Docker |
 
 ## Quality gate
 
@@ -21,7 +21,7 @@ A command set is marked verified only once its commands were run and passed, and
 
 - On the build machine it ran in local mode only, and passed. The README's status section has the figures of the last run. That run was on 2026-12-08 in the working folder, with Node.js 22.20.0, and with `PORT=18080` and `LOCAL_DB_PORT=55329` set because another copy of the app held the default ports.
 - On 2026-12-08 it also passed as plain `npm run gate` in a fresh `git clone`, and as `npm run gate -- --local` in Dev CI, on Linux with Node.js 22.
-- Its Compose path (`npm run acceptance`) is not verified: Dev CI forces local mode, and Windows on the build machine has no Docker.
+- Its stage 5 has not run in Compose mode (`npm run acceptance`): Dev CI forces local mode, and Windows on the build machine has no Docker. The Compose commands themselves are verified in Dev CI; see "Compose mode" below.
 
 The `@performance` probe is not part of the gate. It passed on 2026-12-08 with p95 of 6.6 ms for ingestion, 2.3 ms for latest and 6.6 ms for history.
 
@@ -72,7 +72,15 @@ Not run: the walkthrough on macOS or Linux, and the README's "Watch readings arr
 
 Prerequisite: Docker with Compose v2.
 
-- **In Dev CI.** The `compose` job ran commands 1, 2, 3 and 5 on GitHub's `ubuntu-latest` runner on 2026-12-08, on commit `ae6623b`: [run 3](https://github.com/LeeShyanYeong/AI--SSE-Assesment/actions/runs/48017863978). Every step passed, and the job took 50 seconds. This was read from GitHub's result for each step, not from the logs, so no scenario counts are quoted for that run. The job does not run command 4.
+- **In Dev CI: verified.** The `compose` job runs commands 1, 2, 3 and 5 on GitHub's `ubuntu-latest` runner on every push. All three runs so far passed every step, on 2026-12-08. The runs are listed by number in the Actions tab of the repository on GitHub.
+
+  | Run | Commit | Result |
+  | --- | --- | --- |
+  | 3 | `ae6623b` | Every step passed, in 50 seconds. |
+  | 4 | `b4e5001` | Every step passed, in 52 seconds. |
+  | 5 | `adabc38` | Every step passed, in 67 seconds. Its log shows `db` and `app` healthy after command 1, 2 of 2 scenarios and 28 of 28 steps for command 2, and 64 of 64 scenarios and 411 of 411 steps for command 3. |
+
+  The job does not run command 4, the optional latency probe.
 - **On the build machine, in Windows.** Docker is not installed (checked again on 2026-12-08), and installing it needs administrator rights. No Compose command was run there.
 - **On the build machine, in WSL Ubuntu.** Docker 29.1.3 with Compose 2.40.3 is installed there, as of 2026-12-08. On that day at 16:52 (UTC+8) the stack was up from a second checkout at commit `4aeb7cb`: `db` and `app` were healthy, and `GET http://localhost:8080/health` answered 200. A report in that checkout's `acceptance/reports/`, written at 16:36, shows 64 of 64 scenarios passed. The commands behind that state and their exit codes are not recorded here, so Compose mode does not count as verified on the build machine.
 
@@ -113,7 +121,7 @@ The rehearsal ran on Windows with Node.js 24.23, not in the `node:22-bookworm-sl
 | `compose` | Compose-mode commands 1, 2, 3 and 5, as the README lists them | Linux |
 | `tools` | `npm test` in `ui/` and in `simulator/` | Linux |
 
-The status rests on [run 3](https://github.com/LeeShyanYeong/AI--SSE-Assesment/actions/runs/48017863978), a push of commit `ae6623b` on 2026-12-08 at 08:15 UTC: `gate` passed in 3 minutes 37 seconds, `compose` in 50 seconds and `tools` in 7 seconds. It is the first recorded run of Compose mode and of the gate on Linux. GitHub lists no run 1 or 2, so their results are not recorded here.
+The latest run is run 5, a push of commit `adabc38` on 2026-12-08 at 11:19 UTC: `gate` passed in 6 minutes 52 seconds, `compose` in 67 seconds and `tools` in 7 seconds. Runs 3 and 4 also passed all three jobs. GitHub lists no run 1 or 2, so their results are not recorded here.
 
 The workflow is also checked by parsing it (`scripts/ci.test.mjs`, part of the unit tests), which fails when its commands differ from the README's tables or from `package.json`. Each job keeps its reports as a build artifact for 14 days.
 

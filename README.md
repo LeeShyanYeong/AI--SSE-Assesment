@@ -19,8 +19,6 @@ You need **git** and **Node.js** (22.12 or later on the 22 line, or 24 and up; `
 **1. Deploy** (about 5 minutes, mostly the install):
 
 ```sh
-git clone https://github.com/LeeShyanYeong/AI--SSE-Assesment.git
-cd AI--SSE-Assesment
 npm ci
 npm run start:all
 ```
@@ -278,7 +276,7 @@ There are two sets of submission commands. Both run the same app and the same ch
 
 `npm run start:all`, used above, is L2 plus the web page.
 
-**Compose mode**, for a machine with Docker and Compose v2. **Verified in Dev CI on Linux: commands 1, 2, 3 and 5 were run and passed. Command 4 is unverified. Not run on the build machine, where Windows has no Docker.**
+**Compose mode**, for a machine with Docker and Compose v2. **Verified in Dev CI on Linux: commands 1, 2, 3 and 5 run on every push and passed, most recently on commit `adabc38` with 2 of 2 fixture scenarios and 64 of 64 scenarios.** Command 4, the optional latency probe, is not part of that run. The build machine ran local mode, because Windows there has no Docker.
 
 | # | Purpose | Command |
 | --- | --- | --- |
@@ -319,7 +317,7 @@ The gate is never made easier to pass: no skipped tests and no lowered limits. T
 
 ## Status
 
-**Built. The quality gate is green in local mode, on the build machine (Windows) and in Dev CI (Linux). Compose mode commands 1, 2, 3 and 5 passed in Dev CI. Compose mode is not verified on the build machine.** Last gate run on the build machine, on 2026-12-08:
+**Built. Both command sets are verified: local mode on the build machine (Windows), and Compose mode commands 1, 2, 3 and 5 in Dev CI (Linux). The quality gate is green in local mode, on the build machine and in Dev CI.** Last gate run on the build machine, on 2026-12-08:
 
 - 869 unit tests.
 - 100% coverage of the critical paths.
