@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `npm run gate` (AGENTS.md "Quality gate"): five stages in order, stopping at
+// `npm run gate` (docs/agents/gate.md): five stages in order, stopping at
 // the first failure. Stage 5 uses Compose mode when `docker` is on the PATH and
 // local mode otherwise; `npm run gate -- --local` forces local mode.
 import { healthStatus, localSettings } from './lib/local-stack.mjs';

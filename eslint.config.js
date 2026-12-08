@@ -3,7 +3,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-/** Only platform/clock reads the system time (AGENTS.md rule 1, blueprint §4.5 contract 6). */
+/** Only platform/clock reads the system time (docs/agents/invariants.md rule 1, blueprint §4.5 contract 6). */
 const NO_SYSTEM_TIME = [
   'error',
   {

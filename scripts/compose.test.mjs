@@ -54,7 +54,7 @@ describe('compose.yaml (blueprint §9.1, §9.5 contract 1)', () => {
   });
 });
 
-describe('Dockerfiles (AGENTS.md "Install")', () => {
+describe('Dockerfiles (docs/agents/run-modes.md "Install")', () => {
   it('the app image installs only the root package from the shared lock file and ships dist and db', () => {
     expect(appDockerfile).toMatch(/^FROM node:22-/m);
     expect(appDockerfile).toMatch(/COPY package\.json package-lock\.json/);

@@ -1,4 +1,4 @@
-// Architecture test, part 1 (gate stage 1; blueprint §4.5 contracts 2 and 3, AGENTS.md).
+// Architecture test, part 1 (gate stage 1; blueprint §4.5 contracts 2 and 3, docs/agents/gate.md).
 // Part 2, the table-ownership check, is scripts/check-sql-ownership.mjs.
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -24,14 +24,14 @@ module.exports = {
     {
       name: 'domain-is-pure',
       comment:
-        'domain/ imports nothing outside its own module and platform/time: no I/O, no clock, no framework (AGENTS.md).',
+        'domain/ imports nothing outside its own module and platform/time: no I/O, no clock, no framework (docs/agents/gate.md).',
       severity: 'error',
       from: { path: '^src/modules/([^/]+)/domain/' },
       to: { pathNot: ['^src/modules/$1/', '^src/platform/time/'] },
     },
     {
       name: 'testsupport-only-from-startup',
-      comment: 'Nothing imports testsupport/ except the start-up code, src/server.ts (AGENTS.md).',
+      comment: 'Nothing imports testsupport/ except the start-up code, src/server.ts (docs/agents/gate.md).',
       severity: 'error',
       from: { pathNot: ['^src/server\\.ts$', '^src/testsupport/'] },
       to: { path: '^src/testsupport/' },

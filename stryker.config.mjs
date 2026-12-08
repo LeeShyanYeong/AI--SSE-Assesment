@@ -1,4 +1,4 @@
-// Gate stage 4: mutation testing of the critical paths only (AGENTS.md).
+// Gate stage 4: mutation testing of the critical paths only (docs/agents/gate.md).
 // @ts-check
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 const config = {

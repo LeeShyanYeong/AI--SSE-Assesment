@@ -7,7 +7,8 @@ Register a solar inverter, ingest its power readings, show the latest reading an
 | [spec/](spec/AI%20-%20SSE%20Assessment.md) | everyone | The assessment brief. Wins any disagreement. |
 | [architecture/architecture-blueprint.md](architecture/architecture-blueprint.md) | agents, engineers | Design source of truth: assumptions, HLD, database, flows, edge cases, API, deployment, contracts. |
 | [architecture/adr/](architecture/adr) | agents, engineers | Eleven architecture decision records. |
-| [AGENTS.md](AGENTS.md) | agents | How to build it: working order, rules, and the quality gate every change must pass. |
+| [AGENTS.md](AGENTS.md) | agents | Loaded every session: the rules that always apply, and an index of what to read for each task. |
+| [docs/agents/](docs/agents) | agents | Read on demand from the AGENTS.md index: invariants, layout, quality gate, run modes, BDD workflow, hand-off report. |
 | [acceptance/](acceptance/README.md) | agents, engineers | Requirements as BDD scenarios (Gherkin), ready to automate in the build phase. |
 | [architecture/index.html](architecture/index.html) | humans | Diagram view of the blueprint. Open in a browser. Agents skip it. |
 | [architecture/mermaid-theme.css](architecture/mermaid-theme.css) | humans | Diagram look in the VS Code Markdown preview. Agents skip it. |

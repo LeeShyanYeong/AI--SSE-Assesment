@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `npm run acceptance:local [-- fixture | performance | <feature paths>]`
-// (AGENTS.md, blueprint §9.2 L3 to L5, §9.5 contract 8).
+// (docs/agents/run-modes.md, blueprint §9.2 L3 to L5, §9.5 contract 8).
 //
 // When an app already answers GET /health with 200 at APP_BASE_URL (default
 // http://localhost:8080), it attaches: runs the Cucumber suite against that app

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `npm run acceptance [-- fixture | performance | <feature paths>]`: gate
-// stage 5 in Compose mode (AGENTS.md). Deploys with `docker compose up --build
+// stage 5 in Compose mode (docs/agents/gate.md). Deploys with `docker compose up --build
 // --wait` (blueprint §9.2 command 1), runs the acceptance service (commands 2
 // to 4) and tears down with `docker compose down --volumes` (command 5), so
 // every gate run starts from a fresh database. Pass --keep to leave the

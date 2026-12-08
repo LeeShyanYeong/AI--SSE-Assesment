@@ -1,5 +1,5 @@
 # The app image: service `app` of compose.yaml (blueprint §9.1).
-# Build context: the repository root (AGENTS.md "Install"). The root
+# Build context: the repository root (docs/agents/run-modes.md "Install"). The root
 # package-lock.json covers the app and the acceptance workspace, so the
 # workspace's package.json is copied for `npm ci`, but only the root package's
 # dependencies are installed (--workspaces=false).

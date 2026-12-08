@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config';
  * use no database, no network and no real time.
  */
 
-/** The critical paths of AGENTS.md: 100% of lines, branches and functions. */
+/** The critical paths of docs/agents/gate.md: 100% of lines, branches and functions. */
 export const CRITICAL_PATHS = [
   'src/modules/*/domain/**',
   'src/platform/time/**',

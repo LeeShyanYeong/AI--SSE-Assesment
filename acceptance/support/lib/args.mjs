@@ -1,4 +1,4 @@
-// The runner's one argument (blueprint §9.2, AGENTS.md): nothing (every
+// The runner's one argument (blueprint §9.2, docs/agents/run-modes.md): nothing (every
 // scenario except @performance), `fixture`, `performance`, or feature paths.
 import path from 'node:path';
 

@@ -1,4 +1,4 @@
-// Local mode (AGENTS.md, blueprint §9.2): embedded PostgreSQL on LOCAL_DB_PORT
+// Local mode (docs/agents/run-modes.md, blueprint §9.2): embedded PostgreSQL on LOCAL_DB_PORT
 // and the app as a Node process on PORT with APP_PROFILE=test. Used by
 // `npm run start:local` and, later, `npm run acceptance:local`.
 import { spawn } from 'node:child_process';
