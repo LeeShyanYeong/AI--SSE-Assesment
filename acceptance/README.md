@@ -1,15 +1,18 @@
 # Acceptance spec (BDD)
 
-Functional and non-functional requirements as Gherkin scenarios. Written to be automated in the build phase with Cucumber (cucumber-js on Node.js); no step definitions exist yet.
+Functional and non-functional requirements as Gherkin scenarios. They are automated with Cucumber (cucumber-js on Node.js): the step definitions are in `steps/`, their helpers in `support/`, and `run.mjs` is the runner.
 
 ```text
 features/
   fixture/      the assessment fixture, row for row
   functional/   FR-1 … FR-7, one file per requirement area
   nfr/          NFR-1 … NFR-5
+steps/          step definitions, one file per group of step phrases
+support/        the world, hooks and helpers (HTTP, tables, times)
+run.mjs         the runner: nothing, `fixture`, `performance` or feature file paths
 ```
 
-## Running (build phase)
+## Running
 
 The suite runs against the deployed app, over HTTP only, in either of two modes (blueprint §9, ADR-009). Both are submission paths. In Compose mode it is the `acceptance` service of the Compose project. In local mode, on a machine without Docker, it is cucumber-js on the host.
 

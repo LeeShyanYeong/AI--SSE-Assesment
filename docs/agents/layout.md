@@ -4,7 +4,7 @@ Read this before you edit anything under `src/` or `db/`, or add a file or a dep
 
 ## Stack (ADR-011)
 
-TypeScript (strict) on Node.js 22. Fastify. `pg` with hand-written SQL, no ORM. Versioned SQL migrations applied on start (`node-pg-migrate`). Vitest. Embedded PostgreSQL (the `embedded-postgres` npm package, pinned to PostgreSQL 16 if a 16.x release exists) for integration tests and local mode. StrykerJS. dependency-cruiser. ESLint. The acceptance runner is cucumber-js in its own package under `acceptance/`.
+TypeScript (strict) on Node.js 22. Fastify. `pg` with hand-written SQL, no ORM. Versioned SQL migrations applied on start (`node-pg-migrate`). Vitest. Embedded PostgreSQL (the `embedded-postgres` npm package, pinned to a PostgreSQL 16 release) for integration tests and local mode. StrykerJS. dependency-cruiser. ESLint. The acceptance runner is cucumber-js in its own package under `acceptance/`.
 
 Install, prerequisites and the two run modes are in [run-modes](run-modes.md).
 
@@ -32,11 +32,14 @@ test/integration/ tests that need PostgreSQL (embedded PostgreSQL)
 scripts/          gate, local mode start and stop: cross-platform Node scripts
 acceptance/       package.json, Dockerfile, features/, steps/, support/
 compose.yaml      exactly the services db, app, acceptance (blueprint §9)
+.github/workflows/dev-ci.yml   Dev CI: the gate, the Compose-mode commands, the tools' tests
+simulator/        standalone telemetry simulator; no code shared with src/, own tests
+ui/               standalone web UI and its proxy server; no code shared with src/, own tests
 ```
 
-Unit tests sit next to the code as `*.test.ts`.
+Unit tests sit next to the code as `*.test.ts`. The tests of `scripts/` and `acceptance/support/lib/` are `*.test.mjs` and run in the same stage. `simulator/` and `ui/` keep their own tests (`npm test` in each folder); the gate does not run them, Dev CI does.
 
-`.gitignore` holds: `node_modules/`, `dist/`, `coverage/`, `reports/`, `.stryker-tmp/`, `.local/`.
+`.gitignore` holds: `.claude/`, `node_modules/`, `acceptance/node_modules/*`, `dist/`, `coverage/`, `reports/`, `acceptance/reports/*`, `.stryker-tmp/`, `.local/`, `BUILD_LOG.md`.
 
 ## Put every decision in critical code
 

@@ -1,0 +1,112 @@
+# Dev CI: runs on every push to main, on every pull request, and by hand.
+#
+#   gate     the five-stage quality gate of docs/agents/gate.md in local mode
+#            (npm ci, then npm run gate -- --local), on Linux and on Windows
+#   compose  the Compose-mode submission commands 1, 2, 3 and 5 of blueprint
+#            §9.2, exactly as README.md lists them
+#   tools    the tests of the two standalone tools, ui/ and simulator/, which
+#            the gate does not run
+#
+# scripts/ci.test.mjs (a unit test, gate stage 2) checks this file against
+# README.md and package.json, so the commands here cannot drift from them.
+# Actions are pinned to a commit; the comment after each gives its release.
+name: Dev CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # One shell on both operating systems, so `npm run gate -- --local` is
+    # passed to npm the same way on each.
+    shell: bash
+
+jobs:
+  gate:
+    name: Quality gate, local mode (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install (L1)
+        run: npm ci
+      - name: Quality gate, five stages
+        run: npm run gate -- --local
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-reports-${{ matrix.os }}
+          path: |
+            coverage/
+            reports/mutation/
+            acceptance/reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  compose:
+    name: Submission commands, Compose mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy from a clean checkout (command 1)
+        run: docker compose up --build --wait
+      - name: Replay the fixture and verify it (command 2)
+        run: docker compose run --rm acceptance fixture
+      - name: Verify all other requirements (command 3)
+        run: docker compose run --rm acceptance
+      - name: Show the container logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Tear down (command 5)
+        if: always()
+        run: docker compose down --volumes
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compose-acceptance-reports
+          path: acceptance/reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  tools:
+    name: UI and simulator tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: UI tests
+        working-directory: ui
+        run: npm test
+      - name: Simulator tests
+        working-directory: simulator
+        run: npm test

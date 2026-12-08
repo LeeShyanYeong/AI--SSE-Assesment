@@ -187,9 +187,9 @@ curl -H "$A" $B/inverters/A1/latest
 
 ## Status
 
-**Built: milestones M0 to M7 of [AGENTS.md](AGENTS.md) are done. The quality gate is green in local mode. Compose mode is written but was not run, because Docker is not installed on the build machine.** Last gate run, on 2026-12-08:
+**Built: milestones M0 to M7 of [AGENTS.md](AGENTS.md) are done. The quality gate is green in local mode. Compose mode and Dev CI are written but were not run: Docker is not installed on the build machine, and the workflow runs only on GitHub.** Last gate run, on 2026-12-08:
 
-- 808 unit tests.
+- 865 unit tests.
 - 100% coverage of the critical paths.
 - Mutation score 100%: 904 killed, 0 survived, and 9 runtime errors that are not counted.
 - 286 integration tests.
@@ -199,7 +199,8 @@ The `@performance` probe passed with p95 of 1.9 ms for latest and 7.9 ms for his
 
 - **Quick start.** Steps 1 to 5 above were run on 2026-12-08 from a fresh `git clone` on Windows 11 with Node.js 24.23 and npm 11.21, and each gave the result it states. They were not run on macOS, on Linux or with Node.js 22.
 - **What is built.** `POST /plants/{plantId}/inverters`, `GET /inverters/{assetId}`, `POST /telemetry/readings`, `GET /inverters/{assetId}/latest` (with freshness), `GET /inverters/{assetId}/history` and `POST /inverters/{assetId}/replace`. Replacement takes ordered row locks, can refuse with `SOURCE_IN_USE` or `REPLACEMENT_CONFLICT`, and rolls back on failure. A retired source may be assigned again (ADR-003). Tenants are isolated (`404` across tenants), and every endpoint checks the kind of identity that calls it (`401`/`403`, fail closed).
-- **Exploratory testing.** Five testers probed the running app. Four of the defects they found were fixed, and two questions are open for the owner.
+- **Exploratory testing.** Five testers probed the running app. They found seven issues, X-1 to X-7. Four were fixed (X-1 to X-4) and X-7 was fixed for the test profile only. The owner decided X-6, recorded in ADR-003. One question is still open for the owner, X-5: the asset IDs `.` and `..` are valid under blueprint §8.2, but a client that normalises paths cannot reach them.
+- **Build log.** `BUILD_LOG.md` is a local file that `.gitignore` keeps out of commits, so a clone has none. The log of milestones M0 to M7 is in the history: `git show 64888b8:BUILD_LOG.md`.
 
 ## Repository map
 
@@ -214,6 +215,7 @@ The `@performance` probe passed with p95 of 1.9 ms for latest and 7.9 ms for his
 | [ui/](ui/README.md) | everyone | The web UI of `npm run start:all`. |
 | [AGENTS.md](AGENTS.md), [docs/agents/](docs/agents) | coding agents | The rules that always apply, and what to read for each task. |
 | [architecture/mermaid-theme.css](architecture/mermaid-theme.css) | humans | Diagram look in the VS Code Markdown preview. |
+| [.github/workflows/dev-ci.yml](.github/workflows/dev-ci.yml) | engineers | Dev CI: the quality gate, the Compose-mode commands and the tools' tests, on every push to `main` and every pull request. |
 
 To change the design, change the blueprint, not `index.html` or `mermaid-theme.css`.
 
@@ -251,14 +253,19 @@ The rehearsal ran on Windows with Node.js 24.23, not in the `node:22-bookworm-sl
 | 4 | Latency probe (optional) | `docker compose run --rm acceptance performance` |
 | 5 | Tear down | `docker compose down --volumes` |
 
-**Local mode.** Prerequisite: Node.js 22 with npm. No Docker. **Verified: run in this build and passed, with two limits.** L1 (`npm ci`) ran in M7 and installed 504 packages. On 2026-12-08 it ran again in a fresh `git clone` and installed the same 504 packages (see [Quick start](#quick-start)). L2 to L6 were run again on the final code on 2026-12-08:
+**Local mode.** Prerequisite: Node.js 22 with npm. No Docker. **Verified: run in this build and passed, with four limits.** L1 to L6 were run again on 2026-12-08, in a new git worktree of the commit, with no `node_modules` and no build output (L1 also ran in a fresh `git clone` and installed 504 packages, see [Quick start](#quick-start)):
+- L1 exited 0.
 - L2 printed "Ready".
 - L3, attached to L2, passed 2 of 2 fixture scenarios and 28 of 28 steps.
-- L4, attached, passed 56 of 56 scenarios and 336 of 336 steps.
-- L5, attached, passed 2 of 2 scenarios.
+- L4, attached, passed 64 of 64 scenarios and 411 of 411 steps.
+- L5, attached, passed 2 of 2 scenarios and 15 of 15 steps.
 - L6 stopped both processes.
 
-L6 was done with `npm run stop:local`, because the build ran without an interactive terminal. It does what `Ctrl+C` does, but `Ctrl+C` itself was not tried.
+The limits:
+- A new worktree is close to a fresh clone, but it is not one.
+- The run was on Windows with Node.js 24.23, which `package.json` allows beside Node.js 22. Dev CI runs Node.js 22, on Linux and on Windows, and has not run yet.
+- Another copy of the app held ports 8080 and 54329, so L2 to L5 ran with `PORT=28431` and `LOCAL_DB_PORT=54417` set (blueprint §9.3), not on the default ports.
+- L6 was done with `npm run stop:local`, because the build ran without an interactive terminal. It does what `Ctrl+C` does, but `Ctrl+C` itself was not tried.
 
 | # | Purpose | Command |
 | --- | --- | --- |
@@ -271,9 +278,19 @@ L6 was done with `npm run stop:local`, because the build ran without an interact
 
 After L3 the app still holds the fixture's final state with the clock pinned at 10:24, so it can be inspected by hand, for example `curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A1/history` (the four readings of the spec's last table). If no app is running, `npm run acceptance:local` starts embedded PostgreSQL and the app itself, runs the suite and stops both.
 
-**Quality gate.** `npm run gate` runs build, unit tests, coverage of the critical paths, mutation testing and acceptance (integration tests, then every scenario except `@performance`), stopping at the first failure. Stage 5 uses Compose mode when `docker` is on the PATH and local mode otherwise; `npm run gate -- --local` forces local mode. In this build it ran in local mode only, and passed, last on 2026-12-08 as plain `npm run gate` in a fresh `git clone`. Its Compose path (`npm run acceptance`) has never been run.
+**Quality gate.** `npm run gate` runs build, unit tests, coverage of the critical paths, mutation testing and acceptance (integration tests, then every scenario except `@performance`), stopping at the first failure. Stage 5 uses Compose mode when `docker` is on the PATH and local mode otherwise; `npm run gate -- --local` forces local mode. In this build it ran in local mode only, and passed, last on 2026-12-08 on the merge of Dev CI. On 2026-12-08 it also passed as plain `npm run gate` in a fresh `git clone`. Its Compose path (`npm run acceptance`) has never been run.
 
-**Web UI (optional, not a submission command).** `npm run start:all` does what `npm run start:local` does and also starts a simple web page at `http://localhost:8081` (`UI_PORT`), described in [ui/README.md](ui/README.md). It stops like L6. The UI is a standalone tool beside the app, like the simulator: it adds nothing to the app, the gate does not run its tests, and `start:local` is unchanged. `node ui/serve.mjs` starts the UI alone against an app that is already running.
+**Dev CI.** [.github/workflows/dev-ci.yml](.github/workflows/dev-ci.yml) runs on every push to `main`, on every pull request, and by hand from the Actions tab. **Unverified: written in this build, not yet run on GitHub.** It has three jobs:
+
+| Job | Runs | On |
+| --- | --- | --- |
+| `gate` | `npm ci`, then `npm run gate -- --local`: all five stages | Linux and Windows |
+| `compose` | Compose-mode commands 1, 2, 3 and 5 above, as written | Linux |
+| `tools` | `npm test` in `ui/` and in `simulator/` | Linux |
+
+Its first run will also be the first run of Compose mode, and the first run of local mode on Linux: until then both are untested. The workflow itself was checked only by parsing it (`scripts/ci.test.mjs`, part of the unit tests), which fails when its commands differ from the tables above or from `package.json`. Each job keeps its reports as a build artifact for 14 days.
+
+**Web UI (optional, not a submission command).** `npm run start:all` does what `npm run start:local` does and also starts a simple web page at `http://localhost:8081` (`UI_PORT`), described in [ui/README.md](ui/README.md). It stops like L6. The UI is a standalone tool beside the app, like the simulator: it adds nothing to the app, the gate does not run its tests (Dev CI does, with `npm test` in `ui/` and in `simulator/`), and `start:local` is unchanged. `node ui/serve.mjs` starts the UI alone against an app that is already running.
 
 **Demo (optional, not a submission command).** `npm run demo` (`scripts/demo.mjs`) checks a running app with the [telemetry simulator](simulator/README.md), step by step, as the [Quick start](#quick-start) describes. It only calls the endpoints of blueprint §8.1 and runs `simulator/simulate.mjs`. It adds nothing to the app, and the gate does not run it.
 
