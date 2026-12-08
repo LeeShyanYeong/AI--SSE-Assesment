@@ -1,12 +1,22 @@
 # Inverter Monitoring
 
-Register a solar inverter, ingest its power readings, show the latest reading and history, and replace its telemetry source, for two isolated tenants. It is built from the assessment brief in [spec/](spec/AI%20-%20SSE%20Assessment.md).
+A local app for a solar operations engineer. It registers an inverter, takes in its power readings, shows the latest reading and the history, and replaces the inverter when needed. Two customers share the app, and neither can see the other's data.
 
-## Quick start
+It is built from the assessment brief in [spec/](spec/AI%20-%20SSE%20Assessment.md).
 
-You need **git** and **Node.js 22.12 or later**, on the 22.x line or 24 and up. Run `node -v` to see your version, or get Node.js from <https://nodejs.org>. You need nothing else: no Docker, no database to install and no administrator rights. PostgreSQL comes as an npm package and runs inside this folder.
+**This is a BDD and architecture focused project.** The requirements are BDD scenarios, and they are the definition of done. The design is an architecture blueprint, and the code follows it. Refer to:
 
-### 1. Install and start (about 5 minutes)
+| For | Open |
+| --- | --- |
+| The requirements as BDD scenarios | The [acceptance/features/](acceptance/features) folder. [acceptance/README.md](acceptance/README.md) explains the wording they use. |
+| The architecture | [architecture/architecture-blueprint.md](architecture/architecture-blueprint.md) |
+| The reason behind each design decision | The [architecture/adr/](architecture/adr) folder |
+
+## For the assessor: deploy, replay, verify
+
+You need **git** and **Node.js** (22.12 or later on the 22 line, or 24 and up; `node -v` shows yours). You need nothing else: no Docker, no database to install and no administrator rights.
+
+**1. Deploy** (about 5 minutes, mostly the install):
 
 ```sh
 git clone https://github.com/LeeShyanYeong/AI--SSE-Assesment.git
@@ -15,265 +25,247 @@ npm ci
 npm run start:all
 ```
 
-`npm ci` takes 3 to 4 minutes and prints `added 504 packages`. `npm run start:all` starts PostgreSQL, the app and a web UI, then prints:
+Wait for the line that starts with `Ready:` and leave this terminal open. The app is at <http://localhost:8080> and a web page for it at <http://localhost:8081>.
 
-```text
-Ready: the app answers GET http://localhost:8080/health with 200, and the UI is up.
-  Web UI:     http://localhost:8081
-  App:        http://localhost:8080 (APP_PROFILE=test)
-  PostgreSQL: embedded, port 54329
-Press Ctrl+C to stop all three (or run "npm run stop:local" in another terminal).
-```
-
-Leave it running, and open <http://localhost:8081>. Every start begins with empty data apart from two seeded plants: `P-A` for Tenant A and `P-B` for Tenant B.
-
-### 2. Simulate data and check every requirement (under 1 minute)
-
-Open a second terminal in the same folder and run:
-
-```sh
-npm run demo
-```
-
-The demo drives the [telemetry simulator](simulator/README.md) against the running app. It works in any shell. It checks each answer through the API, prints `PASS` or `FAIL` for each check, and stops at the first failure. Its IDs carry a tag that is new on every run, for example `A1-9g48` and `S1-9g48`. The table below leaves the tag out.
-
-| Step | What happens | Spec |
-| --- | --- | --- |
-| 1–2 | Register inverters `A1` (source `S1`) and `A2` (source `S2`) as Tenant A. Neither has a reading yet. | Req. 1, 3 |
-| 3–4 | The simulator sends `S1` and `S2` readings. `A1` shows the latest `S1` reading in kW and `A2` the latest `S2` reading, both fresh. History runs oldest to newest, with the source on every entry. | Req. 1, 2, 3 |
-| 5 | Every reading is sent twice with the same event ID: one history entry each, and the second answer is `200 DUPLICATE`. | Req. 4 |
-| 6 | Some readings arrive late, after a newer one: they go into history, and the latest stays the newest by measurement time. | Req. 4 |
-| 7 | A 0 W reading is valid and shows as 0 kW. | Req. 3 |
-| 8 | Tenant B is denied `A1`'s details, latest, history and replacement (`404`), and `A1` keeps `S1`. | Req. 5 |
-| 9–11 | `A1`'s source `S1` is replaced by `S4`: no reading until `S4` reports; `S1` readings are now rejected (`422 OUTSIDE_ASSIGNMENT_WINDOW`); `S4` readings are accepted; history keeps both sources. | Req. 6, 7 |
-| 12–13 | A source in use elsewhere is refused (`409 SOURCE_IN_USE`). A source no inverter has is rejected (`422 UNKNOWN_SOURCE`). | Req. 6, 1 |
-
-It ends with `DEMO PASSED: all 41 checks in 13 steps passed.` and exit code 0. Each step prints the simulator command it ran and the app's answers, so you can repeat any step by hand. Step 10, shortened:
-
-```text
-[10/13] The old source S1-9g48 keeps sending after the replacement  (Req. 6)
-  $ node simulator/simulate.mjs --source S1-9g48 --rounds 1 --profile flat
-    S1-9g48 sim-mxea9oe2-1 at 2026-12-08T05:53:21.411Z: 48.112 kW  -> 422 OUTSIDE_ASSIGNMENT_WINDOW
-       hint: the source was replaced before this measurement time. Send readings for the active source.
-  PASS  rejected: 422 OUTSIDE_ASSIGNMENT_WINDOW (S1-9g48's window has ended)
-  PASS  simulator exit code 1, as expected for a rejection
-```
-
-Because of the tag, you can run the demo again against the same app. To see its inverters in the web UI, choose Tenant A and use "Show an existing inverter". `npm run demo -- --stale` also waits 5 minutes without readings and checks that the status turns `STALE` (Req. 3).
-
-### 3. Simulate your own data
-
-To watch readings arrive live:
-
-1. In the web UI (<http://localhost:8081>), keep Tenant A and register an inverter with asset ID `A1` and telemetry source `S1`.
-2. In the second terminal, start the simulator for that source:
-
-   ```sh
-   node simulator/simulate.mjs --source S1 --interval 5
-   ```
-
-   It sends one reading every 5 seconds and prints one line per reading, for example `S1 sim-mj0k2a1b-1 at 2026-12-08T06:15:00.123Z: 48.211 kW  -> 201 ACCEPTED`. The page refreshes every 5 seconds, so `A1`'s card follows along. `Ctrl+C` stops the simulator and prints a summary.
-3. Replace the inverter: in `A1`'s detail panel, replace the telemetry source with `S4`. The running simulator's `S1` readings now get `422 OUTSIDE_ASSIGNMENT_WINDOW`. Stop it and start it again with `--source S4`, and `A1` is fresh again. Its history keeps the readings of both sources.
-
-More ways to shape the data:
-
-```sh
-node simulator/simulate.mjs --source S1 --source S2 --interval 2                # two inverters at once
-node simulator/simulate.mjs --source S1 --rounds 5 --profile flat               # 5 readings near 50 kW, at any hour
-node simulator/simulate.mjs --source S1 --duplicate-rate 0.2 --late-rate 0.2    # a flaky network: resends and late readings
-node simulator/simulate.mjs --source S1 --rounds 1 --peak-kw 0                  # one 0 W reading
-node simulator/simulate.mjs --source S1 --rounds 3 --dry-run                    # print readings, send nothing
-```
-
-The default `solar` profile follows daylight, from 06:00 to 18:00 local time, and sends 0 kW at night. Use `--profile flat` for non-zero values at any hour. Exit code 0 means every reading was accepted or was a duplicate. Exit code 1 means at least one was rejected. Every option is in [simulator/README.md](simulator/README.md).
-
-### 4. Replay the spec's acceptance fixture (under 1 minute)
-
-The simulator always measures readings at the current time. The spec's fixture needs exact times, such as an `S1` reading measured at 10:19 that arrives after the 10:21 replacement. The fixture replay controls the app's clock for that. With the app still running:
+**2. Replay the spec's fixture and verify it** (under 1 minute). In a second terminal, in the same folder:
 
 ```sh
 npm run acceptance:local -- fixture
 ```
 
-It resets the app's data, replays both fixture tables of the spec through the running app, and checks every expected result. It ends with `2 scenarios (2 passed)` and `28 steps (28 passed)`. Afterwards, A1's history holds the four readings of the spec's last table:
+This sends both fixture tables of the spec to the running app, row by row, at the spec's times. It prints every table with a `✔` beside each step that gave the expected result, and ends with:
 
-```sh
-curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A1/history
+```text
+2 scenarios (2 passed)
+28 steps (28 passed)
 ```
 
-In Windows PowerShell, type `curl.exe` instead of `curl`. The replay leaves the app's clock pinned at 10:24 on the fixture day. Stop the app (`Ctrl+C`) and run `npm run start:all` again before you simulate more data. Otherwise the simulator gets `422 FUTURE_MEASUREMENT`, and the demo's first step fails its clock check.
+**3. See what was verified.** The replay checks every expected result of the spec:
 
-### 5. Run the quality gate (9 to 15 minutes)
-
-Stop the app first (`Ctrl+C` in its terminal). The gate starts its own copy of the app and refuses to run beside one.
-
-```sh
-npm run gate
-```
-
-It runs five stages and stops at the first failure:
-
-1. Build: lint, types, module boundaries and compile.
-2. Unit tests.
-3. Coverage of the critical paths.
-4. Mutation testing, which takes 5 to 7 minutes.
-5. Integration tests, then every acceptance scenario.
-
-It ends with `GATE PASSED: all five stages are green. Stage 5 mode: local.` and exit code 0. On a machine that has Docker, stage 5 uses Compose mode and the line ends with `Stage 5 mode: compose.`; `npm run gate -- --local` keeps it in local mode.
-
-### When something goes wrong
-
-| You see | Do this |
+| Spec check | Result |
 | --- | --- |
-| `Port 8080 (PORT) is already in use` (or 54329, 8081) | Something else uses 8080, 54329 or 8081. Pick other ports: `PORT=18080 LOCAL_DB_PORT=55329 UI_PORT=18081 npm run start:all` in bash, or `$env:PORT='18080'; $env:LOCAL_DB_PORT='55329'; $env:UI_PORT='18081'; npm run start:all` in PowerShell. Then add `-- --base-url http://localhost:18080` to `npm run demo`, and `--base-url http://localhost:18080` to the simulator. |
-| `No app answers at http://localhost:8080` from the demo | Start the app with `npm run start:all` in another terminal. |
-| `422 FUTURE_MEASUREMENT`, or the demo fails "the app's clock is this machine's time" | A fixture or acceptance run pinned the app's clock. Restart `npm run start:all`. |
-| `An app already answers at http://localhost:8080` from the gate | Stop the running app (`Ctrl+C`, or `npm run stop:local`), then run the gate again. |
-| `npm warn EBADENGINE`, or odd failures with Node.js 20 or 23 | Use Node.js 22.12+ on the 22.x line, or 24+. |
-| An npm warning that `@embedded-postgres/windows-x64` has an install script not covered by `allowScripts` | Ignore it on Windows. The script only restores symbolic links, and the Windows package has none. |
+| A1 at 10:10 | Fresh, 40 kW at 10:08. History has two entries: 38 kW at 10:05, then 40 kW at 10:08. |
+| A2 at 10:10 | Fresh, 0 kW at 10:09. |
+| A3 at 10:10 | No reading yet. |
+| A1 at 10:13 | Fresh, 40 kW at 10:08. |
+| A1 at 10:20 | Stale, 40 kW at 10:08. |
+| A3 at 10:20 | Stale, 20 kW at 10:08. |
+| A1 as Tenant B | Details, latest and history are denied. |
+| Replace A1's source with S4 as Tenant B, at 10:21 | Denied. A1 keeps S1. |
+| The same as Tenant A, at 10:21 | A1 keeps its ID and its two history entries. Its source is S4, with no reading yet. |
+| S1 `e5`, measured 10:19 | Accepted into history. Still no reading yet for S4. |
+| S1 `e6`, measured 10:21 | Rejected: S1 ended at 10:21. |
+| S4 `e7`, measured 10:20 | Rejected: S4 started at 10:21. |
+| S4 `e1`, measured 10:21 | Accepted. Fresh, 41 kW at 10:21 from S4. |
+| A1's history at 10:24 | Four readings in order: 38 kW (S1), 40 kW (S1), 36 kW (S1), 41 kW (S4). |
 
-### Check by hand with curl (optional)
+Three ways to look closer:
 
-`npm run demo` does all of this for you. To make the calls yourself, use bash (Git Bash on Windows). In PowerShell, the JSON quoting of the `POST` lines breaks, so do the same steps in the web UI instead. Expected results are in the comments.
+- **The script.** [assessment_fixture.feature](acceptance/features/fixture/assessment_fixture.feature) is the fixture in plain words, in the same tables as the spec.
+- **The report.** Open `acceptance/reports/cucumber-report.html` in a browser.
+- **The app.** It still holds the fixture's final state. Ask it yourself (in Windows PowerShell, type `curl.exe`):
+
+  ```sh
+  curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A1/history
+  curl -H "Authorization: Bearer tenant-b-token" http://localhost:8080/inverters/A1/history
+  ```
+
+  The first answer holds the four readings. The second is `404 NOT_FOUND`.
+
+On a machine with Docker, the [Compose commands](#commands) do the same three steps in containers.
+
+## How it works
+
+### The words
+
+| Word | Meaning |
+| --- | --- |
+| Tenant | One customer's workspace. There are two: Tenant A and Tenant B. |
+| Plant | A solar site of one tenant. Two exist from the start: `P-A` for Tenant A and `P-B` for Tenant B. |
+| Inverter | The equipment record, named by an asset ID such as `A1`. The asset ID never changes. |
+| Telemetry source | The device ID that readings carry, such as `S1`. An inverter has one active source at a time. Replacing the inverter gives it a new source. |
+| Reading | One power measurement: a source, an event ID, a measurement time and a power in watts. |
+
+### The rules
+
+1. **Matching.** A reading finds its inverter by its telemetry source ID.
+2. **Validity.** A source belongs to an inverter for a period: from the moment it is assigned until the moment it is replaced. A reading is accepted only when its measurement time is inside that period. The start is inside the period and the end is not.
+3. **Duplicates.** The same event ID from the same source is stored once.
+4. **Latest.** The latest reading is the one with the newest measurement time from the active source. The order of arrival does not matter.
+5. **Freshness.** The status is worked out when you ask: `FRESH` up to five minutes after the measurement time, `STALE` after that, and `NO_READING` when the active source has sent nothing.
+6. **History.** Every accepted reading of the inverter, from all its sources, oldest first, each with its source.
+7. **Access.** A tenant sees and changes only its own inverters.
+
+### The API
+
+| Call | What it does |
+| --- | --- |
+| `POST /plants/{plantId}/inverters` | Registers an inverter with an asset ID and a telemetry source ID. |
+| `GET /inverters/{assetId}` | Shows the inverter, its sources and the period of each. |
+| `GET /inverters/{assetId}/latest` | Shows the latest reading in kW, its measurement time and the status. |
+| `GET /inverters/{assetId}/history` | Shows the history. |
+| `POST /inverters/{assetId}/replace` | Switches the inverter to a new telemetry source. |
+| `POST /telemetry/readings` | Takes in one reading, in watts. |
+
+Every call carries a token that says who is calling:
+
+| Who | Token | May |
+| --- | --- | --- |
+| Tenant A operator | `tenant-a-token` | Use every call except the last, on Tenant A's inverters. |
+| Tenant B operator | `tenant-b-token` | The same, on Tenant B's inverters. |
+| Telemetry gateway | `telemetry-gateway-token` | Send readings. It stands for the telemetry system. |
+
+The two operators are the spec's two test identities. Full requests, answers and error codes are in the [blueprint](architecture/architecture-blueprint.md#8-api-contracts), section 8.
+
+### The clock
+
+The app normally uses the machine's time. For tests that must give the same result every time, the clock can be set to an exact moment, and it stays there until it is set again. The fixture replay sets it for each row. "[Try your own timed case](#try-your-own-timed-case)" shows how to set it yourself.
+
+## Decisions the spec leaves open
+
+| Question | Decision | Recorded in |
+| --- | --- | --- |
+| What does Tenant B get for Tenant A's inverter? | `404 NOT_FOUND`, the same answer as for an inverter that does not exist. Tenant B cannot learn that it exists. | [ADR-008](architecture/adr/ADR-008-tenant-scoped-access.md) |
+| Is a reading exactly five minutes old fresh? | Yes. It is stale from the next instant. | [ADR-006](architecture/adr/ADR-006-freshness-at-query-time.md) |
+| What is an "unused" source? | One that is not active on any inverter of any tenant. A source that was replaced earlier may be used again. | [ADR-003](architecture/adr/ADR-003-temporal-source-assignment.md) |
+| When does a replacement take effect? | At the app's time when the request arrives. It cannot be back-dated. | Blueprint, assumption A-13 |
+| What about a reading measured before the inverter was registered? | Rejected. This is why the fixture registers before 10:05. | Blueprint, assumption A-12 |
+| What about a reading measured in the future? | Rejected when it is more than 30 seconds ahead of the app's time. | Blueprint, assumption A-10 |
+| What is the answer to a duplicate? | `200 DUPLICATE`, not an error. Nothing is stored twice. | [ADR-004](architecture/adr/ADR-004-idempotency-by-constraint.md) |
+
+All assumptions are in the [blueprint](architecture/architecture-blueprint.md#2-assumptions), section 2.
+
+## Try it yourself
+
+The fixture replay leaves the clock set to 10:24 on the fixture day. **Restart the app first**: press `Ctrl+C` in its terminal and run `npm run start:all` again. Every start begins with empty data and the two plants.
+
+### Send live readings with the simulator
+
+The simulator plays the telemetry system. It sends readings for a telemetry source to the running app and prints the app's answer to each one. Every reading is measured at the current time. The simulator does not register inverters, so register one first.
+
+**1. Register an inverter.** Open <http://localhost:8081>, keep Tenant A, and register an inverter with asset ID `A1` and telemetry source `S1`.
+
+**2. Send readings.** In the second terminal:
+
+```sh
+node simulator/simulate.mjs --source S1 --interval 5 --profile flat
+```
+
+It sends one reading every 5 seconds and prints one line for each:
+
+```text
+S1 sim-mxem3mm1-1 at 2026-12-08T11:24:34.532Z: 50.894 kW  -> 201 ACCEPTED
+```
+
+| Part of the line | Meaning |
+| --- | --- |
+| `S1` | The telemetry source. |
+| `sim-mxem3mm1-1` | The event ID of this reading. |
+| `2026-12-08T11:24:34.532Z` | The measurement time, in UTC. |
+| `50.894 kW` | The power. The simulator sends it to the app in watts. |
+| `201 ACCEPTED` | The app's answer. |
+
+**3. Watch the page.** It refreshes every 5 seconds. `A1`'s card shows the latest power as fresh, and its detail panel shows the history grow.
+
+**4. Stop.** Press `Ctrl+C`. The simulator prints a summary, such as `Done: 3 sent, 3 accepted, 0 duplicate, 0 rejected, 0 failed.`
+
+#### The options you need
+
+| Option | Meaning |
+| --- | --- |
+| `--source S1` | The source to send readings for. Required. Repeat it to send for several sources. |
+| `--interval 5` | Seconds between readings. The default is 10. |
+| `--rounds 3` | Stop after three readings for each source. Without it, the simulator runs until `Ctrl+C`. |
+| `--profile flat` | Send about 50 kW at any hour. Without it, the simulator follows daylight and sends 0 kW from 18:00 to 06:00. |
+| `--dry-run` | Print the readings and send nothing. |
+
+Every option is in [simulator/README.md](simulator/README.md). The page is described in [ui/README.md](ui/README.md).
+
+#### See each requirement
+
+```sh
+# Duplicates (Req. 4). Every reading is sent twice. The second answer is 200 DUPLICATE,
+# and the history keeps one entry for each.
+node simulator/simulate.mjs --source S1 --rounds 3 --interval 1 --profile flat --duplicate-rate 1
+
+# Late readings (Req. 4). The lines marked [late] arrive after a newer reading. They are
+# accepted into the history, and the latest stays the newest by measurement time.
+node simulator/simulate.mjs --source S1 --rounds 4 --interval 1 --profile flat --late-rate 0.5 --seed 7
+
+# Zero watts (Req. 3). The reading is accepted and shows as 0 kW.
+node simulator/simulate.mjs --source S1 --rounds 1 --profile flat --peak-kw 0
+```
+
+**Stale (Req. 3).** Stop the simulator and wait five minutes. The card turns stale and keeps the last value and time.
+
+**Replacement (Req. 6, 7).**
+
+1. In `A1`'s detail panel, replace the telemetry source with `S4`. The card shows no reading yet.
+2. Send a reading from the old source:
+
+   ```sh
+   node simulator/simulate.mjs --source S1 --rounds 1 --profile flat
+   ```
+
+   The answer is `422 OUTSIDE_ASSIGNMENT_WINDOW`, because `S1` no longer belongs to `A1`. This is the expected result.
+3. Send readings from the new source:
+
+   ```sh
+   node simulator/simulate.mjs --source S4 --interval 5 --profile flat
+   ```
+
+   `A1` is fresh again, and its history holds the readings of both sources.
+
+#### The answers
+
+| Answer | Meaning | What to do |
+| --- | --- | --- |
+| `201 ACCEPTED` | The reading is stored. | |
+| `200 DUPLICATE` | The app already has this reading. Nothing changes. | |
+| `422 UNKNOWN_SOURCE` | No inverter has this source. | Register an inverter with it. |
+| `422 OUTSIDE_ASSIGNMENT_WINDOW` | The source was replaced. | Send for the new source. |
+| `422 FUTURE_MEASUREMENT` | The app's clock is still set to the fixture day. | Restart the app. |
+
+The simulator ends with exit code 0 when every reading was accepted or was a duplicate, and with 1 when any reading was rejected.
+
+### Try your own timed case
+
+Set the clock, send a reading with a measurement time you choose, and read the result. This example shows the five-minute limit. Use bash, which on Windows is Git Bash.
 
 ```sh
 B=http://localhost:8080
-A="Authorization: Bearer tenant-a-token"     # Tenant A operator
-TB="Authorization: Bearer tenant-b-token"    # Tenant B operator
 J="Content-Type: application/json"
+A="Authorization: Bearer tenant-a-token"
+G="Authorization: Bearer telemetry-gateway-token"
 
-# Req. 1: register A1 with S1 and A2 with S2.                    -> 201, with assignedFrom
-curl -X POST -H "$A" -H "$J" -d '{"assetId":"A1","telemetrySourceId":"S1"}' $B/plants/P-A/inverters
-curl -X POST -H "$A" -H "$J" -d '{"assetId":"A2","telemetrySourceId":"S2"}' $B/plants/P-A/inverters
+curl -X PUT  -H "$J" -d '{"now":"2026-01-15T10:00:00Z"}' $B/_test/clock          # the time is now 10:00
+curl -X POST -H "$A" -H "$J" -d '{"assetId":"X1","telemetrySourceId":"SX"}' $B/plants/P-A/inverters
+curl -X POST -H "$G" -H "$J" -d '{"telemetrySourceId":"SX","eventId":"m1","measuredAt":"2026-01-15T10:00:00Z","powerWatts":12500}' $B/telemetry/readings
 
-# Req. 3: no reading yet.                                         -> "status":"NO_READING", powerKw null
-curl -H "$A" $B/inverters/A1/latest
+curl -X PUT  -H "$J" -d '{"now":"2026-01-15T10:05:00Z"}' $B/_test/clock          # exactly five minutes later
+curl -H "$A" $B/inverters/X1/latest                                              # FRESH, 12.5 kW
 
-# Req. 1, 2: send readings, then read them.                       -> 6 x 201 ACCEPTED
-node simulator/simulate.mjs --source S1 --source S2 --rounds 3 --interval 2 --profile flat
-curl -H "$A" $B/inverters/A1/latest      # FRESH, the last S1 value in kW, with its measuredAt
-curl -H "$A" $B/inverters/A1/history     # three S1 readings, oldest first, each with its source
-
-# Req. 4: duplicates and late readings.
-node simulator/simulate.mjs --source S1 --rounds 3 --interval 1 --profile flat --duplicate-rate 1
-#   each reading: 201 ACCEPTED, then 200 DUPLICATE; history grows by 3, not 6
-node simulator/simulate.mjs --source S2 --rounds 4 --interval 1 --profile flat --late-rate 0.5 --seed 7
-#   [late] readings are accepted; A2's latest stays the newest by measuredAt
-
-# Req. 5: Tenant B is denied.                                     -> 404 NOT_FOUND each time
-curl -H "$TB" $B/inverters/A1
-curl -H "$TB" $B/inverters/A1/latest
-curl -H "$TB" $B/inverters/A1/history
-curl -X POST -H "$TB" -H "$J" -d '{"newTelemetrySourceId":"S4"}' $B/inverters/A1/replace
-
-# Req. 6, 7: replace S1 with S4.                                  -> 200, previous S1, now S4, replacedAt
-curl -X POST -H "$A" -H "$J" -d '{"newTelemetrySourceId":"S4"}' $B/inverters/A1/replace
-curl -H "$A" $B/inverters/A1/latest      # NO_READING, source S4
-node simulator/simulate.mjs --source S1 --rounds 1 --profile flat
-#   422 OUTSIDE_ASSIGNMENT_WINDOW, exit code 1: the expected result
-node simulator/simulate.mjs --source S4 --rounds 2 --interval 1 --profile flat
-#   201 ACCEPTED; A1 is FRESH from S4; its history holds S1 and S4 readings
-curl -H "$A" $B/inverters/A1             # S1's window ends where S4's begins
-
-# Refusals.
-curl -X POST -H "$A" -H "$J" -d '{"newTelemetrySourceId":"S2"}' $B/inverters/A1/replace
-#   409 SOURCE_IN_USE: A2 uses S2
-node simulator/simulate.mjs --source S9 --rounds 1
-#   422 UNKNOWN_SOURCE, exit code 1
-
-# Req. 3: send nothing for more than 5 minutes.                   -> "status":"STALE", same value and time
-curl -H "$A" $B/inverters/A1/latest
+curl -X PUT  -H "$J" -d '{"now":"2026-01-15T10:05:01Z"}' $B/_test/clock          # one second more
+curl -H "$A" $B/inverters/X1/latest                                              # STALE, 12.5 kW
 ```
 
-## Status
+Restart the app to return to the machine's time. A longer walkthrough of every requirement is in [docs/manual-check.md](docs/manual-check.md).
 
-**Built: milestones M0 to M7 of [docs/agents/bdd-workflow.md](docs/agents/bdd-workflow.md) are done. The quality gate is green in local mode, on the build machine (Windows) and in Dev CI (Linux). Compose mode commands 1, 2, 3 and 5 passed in Dev CI on GitHub. Compose mode is not verified on the build machine.** Last gate run on the build machine, on 2026-12-08:
+## Which check proves what
 
-- 865 unit tests.
-- 100% coverage of the critical paths.
-- Mutation score 100%: 904 killed, 0 survived, and 9 runtime errors that are not counted.
-- 286 integration tests.
-- 64 of 64 acceptance scenarios: every scenario except `@performance`.
-
-The `@performance` probe passed on 2026-12-08 with p95 of 6.6 ms for ingestion, 2.3 ms for latest and 6.6 ms for history.
-
-- **Quick start.** Steps 1 to 5 above were run on 2026-12-08 from a fresh `git clone` on Windows 11 with Node.js 24.23 and npm 11.21, and each gave the result it states. Steps 1 to 4 were not run on macOS, on Linux or with Node.js 22. Step 5, the gate, also passed on Linux with Node.js 22, in Dev CI (as `npm run gate -- --local`).
-- **What is built.** `POST /plants/{plantId}/inverters`, `GET /inverters/{assetId}`, `POST /telemetry/readings`, `GET /inverters/{assetId}/latest` (with freshness), `GET /inverters/{assetId}/history` and `POST /inverters/{assetId}/replace`. Replacement takes ordered row locks, can refuse with `SOURCE_IN_USE` or `REPLACEMENT_CONFLICT`, and rolls back on failure. A retired source may be assigned again (ADR-003). Tenants are isolated (`404` across tenants), and every endpoint checks the kind of identity that calls it (`401`/`403`, fail closed).
-- **Exploratory testing.** Five testers probed the running app. They found seven issues, X-1 to X-7. Four were fixed (X-1 to X-4) and X-7 was fixed for the test profile only. The owner decided X-6, recorded in ADR-003. One question is still open for the owner, X-5: the asset IDs `.` and `..` are valid under blueprint §8.2, but a client that normalises paths cannot reach them.
-- **Build log.** `BUILD_LOG.md` is a local file that `.gitignore` keeps out of commits, so a clone has none. The log of milestones M0 to M7 is in the history: `git show 64888b8:BUILD_LOG.md`.
-
-## Repository map
-
-| Path | For | What |
+| Command | What it proves | Time |
 | --- | --- | --- |
-| [spec/](spec/AI%20-%20SSE%20Assessment.md) | everyone | The assessment brief. Wins any disagreement. |
-| [architecture/architecture-blueprint.md](architecture/architecture-blueprint.md) | engineers, agents | Design source of truth: assumptions, HLD, database, flows, edge cases, API, deployment, contracts. |
-| [architecture/index.html](architecture/index.html) | humans | Diagram view of the blueprint. Open it in a browser. |
-| [architecture/adr/](architecture/adr) | engineers, agents | Eleven architecture decision records. |
-| [acceptance/](acceptance/README.md) | engineers, agents | Requirements as BDD scenarios (Gherkin), run by `npm run gate` and `npm run acceptance:local`. |
-| [simulator/](simulator/README.md) | everyone | The telemetry simulator. |
-| [ui/](ui/README.md) | everyone | The web UI of `npm run start:all`. |
-| [AGENTS.md](AGENTS.md), [docs/agents/](docs/agents) | coding agents | The rules that always apply, and what to read for each task. |
-| [architecture/mermaid-theme.css](architecture/mermaid-theme.css) | humans | Diagram look in the VS Code Markdown preview. |
-| [.github/workflows/dev-ci.yml](.github/workflows/dev-ci.yml) | engineers | Dev CI: the quality gate, the Compose-mode commands and the tools' tests, on every push to `main` and every pull request. |
+| `npm run acceptance:local -- fixture` | The spec's fixture, row for row. | Under 1 minute |
+| `npm run acceptance:local` | All 64 scenarios: the fixture, plus the edge cases of every requirement. | Under 1 minute |
+| `npm run gate` | [The quality gate](#the-quality-gate): every automated check of the project, in five stages. | 4 to 15 minutes |
 
-To change the design, change the blueprint, not `index.html` or `mermaid-theme.css`.
+The two `acceptance:local` commands erase the app's data and set its clock. Restart the app before you simulate data again. The gate starts its own copy of the app, so stop yours first.
 
 ## Commands
 
-To try the app, follow the [Quick start](#quick-start). This section records the two sets of submission commands that the blueprint fixes ([§9.2](architecture/architecture-blueprint.md#9-deployment-and-submission)). Run them from the repository root; each passes when its exit code is 0. Use the first set on a machine with Docker and the second on a machine without it.
+There are two sets of submission commands. Both run the same app and the same checks. Run them from the repository root. Each passes when its exit code is 0. What was run, where and when is in [docs/verification.md](docs/verification.md).
 
-**Compose mode.** Prerequisite: Docker with Compose v2. **Verified in Dev CI, on Linux: commands 1, 2, 3 and 5 were run as written and passed. Command 4 is unverified. Not verified on the build machine.**
-
-- **In Dev CI.** The `compose` job (see Dev CI below) ran commands 1, 2, 3 and 5 on GitHub's `ubuntu-latest` runner on 2026-12-08, on commit `ae6623b`: [run 3](https://github.com/LeeShyanYeong/AI--SSE-Assesment/actions/runs/48017863978). Every step passed, and the job took 50 seconds. This was read from GitHub's result for each step, not from the logs, so no scenario counts are quoted for that run. The job does not run command 4.
-- **On the build machine, in Windows.** Docker is not installed (checked again on 2026-12-08), and installing it needs administrator rights. No Compose command was run there.
-- **On the build machine, in WSL Ubuntu.** Docker 29.1.3 with Compose 2.40.3 is installed there, as of 2026-12-08. On that day at 16:52 (UTC+8) the stack was up from a second checkout at commit `4aeb7cb`: `db` and `app` were healthy, and `GET http://localhost:8080/health` answered 200. A report in that checkout's `acceptance/reports/`, written at 16:36, shows 64 of 64 scenarios passed. The commands behind that state and their exit codes are not recorded here, so Compose mode does not count as verified on the build machine.
-
-Before Docker was available anywhere, `compose.yaml` and both Dockerfiles were written as blueprint §9 requires and checked without Docker, in three ways:
-
-- **Parsed** by `scripts/compose.test.mjs`, part of the unit tests. It checks the three services, images, health checks, environment, the one published port, the `verify` profile, the reports bind mount and `.dockerignore`.
-- **Read against the code** on 2026-12-08:
-  - The app listens on `HOST`, which defaults to `0.0.0.0`.
-  - The migrations path resolves to `/app/db/migrations` in the image.
-  - `dist/` imports only the four production dependencies (`fastify`, `pg`, `pino`, `node-pg-migrate`).
-  - The runner loads only `support/*.mjs` and `steps/*.mjs`, which import nothing outside `acceptance/` except `@cucumber/cucumber`.
-- **Rehearsed outside Docker** on 2026-12-08. Each image's file tree was built in an empty folder with the `COPY` and `RUN` lines of its Dockerfile:
-  - App build stage: `npm ci --workspaces=false --ignore-scripts` added 429 packages, and `npm run compile` passed.
-  - App runtime stage: `npm ci --omit=dev --workspaces=false --ignore-scripts` added 99 packages.
-  - Runner: `npm ci --workspace acceptance --ignore-scripts` added 89 packages.
-
-  The app was then started as `node dist/main.js` with the environment of `compose.yaml`, against a fresh PostgreSQL 16 (embedded, in place of `postgres:16`). It answered `GET /health` with 200. The runner's entrypoint `node run.mjs`, run with `APP_BASE_URL` pointed at that app, gave these results:
-  - `fixture` (command 2): 2 of 2 scenarios and 28 of 28 steps passed. Afterwards A1's history held the spec's final readings.
-  - No argument (command 3): 64 of 64 scenarios and 411 of 411 steps passed.
-  - `performance` (command 4): 2 of 2 scenarios passed, with p95 from 1.6 ms to 4.9 ms.
-
-  Each command exited with code 0.
-
-The rehearsal ran on Windows with Node.js 24.23, not in the `node:22-bookworm-slim` Linux images. It did not exercise `docker build` itself, Docker's own health checks and `--wait`, the container network (`db:5432`, `app:8080`), the `USER node` permissions, the reports bind mount, or `down --volumes`. The Dev CI run exercised all of these on Linux. Docker Desktop on Windows or macOS is still untried.
-
-| # | Purpose | Command |
-| --- | --- | --- |
-| 1 | Deploy from a clean checkout | `docker compose up --build --wait` |
-| 2 | Replay the fixture and verify it through the running app | `docker compose run --rm acceptance fixture` |
-| 3 | Verify all other requirements | `docker compose run --rm acceptance` |
-| 4 | Latency probe (optional) | `docker compose run --rm acceptance performance` |
-| 5 | Tear down | `docker compose down --volumes` |
-
-**Local mode.** Prerequisite: Node.js 22.12+ or 24+ with npm. No Docker. **Verified: run in this build and passed, with the limits below.** L1 to L6 were run again on 2026-12-08, in a new git worktree of the commit, with no `node_modules` and no build output (L1 also ran in a fresh `git clone` and installed 504 packages, see [Quick start](#quick-start)):
-- L1 exited 0.
-- L2 printed "Ready".
-- L3, attached to L2, passed 2 of 2 fixture scenarios and 28 of 28 steps.
-- L4, attached, passed 64 of 64 scenarios and 411 of 411 steps.
-- L5, attached, passed 2 of 2 scenarios and 15 of 15 steps.
-- L6 stopped both processes.
-
-The limits:
-- A new worktree is close to a fresh clone, but it is not one.
-- The run was on Windows with Node.js 24.23, which `package.json` allows beside Node.js 22. Dev CI runs Node.js 22, on Linux only.
-- Another copy of the app held ports 8080 and 54329, so L2 to L5 ran with `PORT=28431` and `LOCAL_DB_PORT=54417` set (blueprint §9.3), not on the default ports.
-- L6 was done with `npm run stop:local`, because the build ran without an interactive terminal. It does what `Ctrl+C` does, but `Ctrl+C` itself was not tried.
-
-L1 to L6 were then repeated on 2026-12-08 in a fresh `git clone` of commit `ae6623b`, and gave the same counts. That lifts the first limit. The other three hold for that run too: Windows with Node.js 24.23, `PORT=18080` and `LOCAL_DB_PORT=55329` because another app held port 8080, and `npm run stop:local` for L6.
+**Local mode**, for a machine with Node.js and no Docker. **Verified on the build machine (Windows): L1 to L6 were run and passed.**
 
 | # | Purpose | Command |
 | --- | --- | --- |
@@ -284,26 +276,84 @@ L1 to L6 were then repeated on 2026-12-08 in a fresh `git clone` of commit `ae66
 | L5 | Latency probe (optional) | `npm run acceptance:local -- performance` |
 | L6 | Tear down | `Ctrl+C` in the terminal of L2 (or `npm run stop:local` in another terminal) |
 
-After L3 the app still holds the fixture's final state with the clock pinned at 10:24, so it can be inspected by hand, for example `curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A1/history` (the four readings of the spec's last table). If no app is running, `npm run acceptance:local` starts embedded PostgreSQL and the app itself, runs the suite and stops both.
+`npm run start:all`, used above, is L2 plus the web page.
 
-**Quality gate.** `npm run gate` runs build, unit tests, coverage of the critical paths, mutation testing and acceptance (integration tests, then every scenario except `@performance`), stopping at the first failure. Stage 5 uses Compose mode when `docker` is on the PATH and local mode otherwise; `npm run gate -- --local` forces local mode. On the build machine it ran in local mode only, and passed, last on 2026-12-08 on the correction of this README's verification marks, in 9 minutes. On 2026-12-08 it also passed as plain `npm run gate` in a fresh `git clone`, and as `npm run gate -- --local` in Dev CI, on Linux with Node.js 22. Its Compose path (`npm run acceptance`) is not verified: Dev CI forces local mode, and Windows on the build machine has no Docker.
+**Compose mode**, for a machine with Docker and Compose v2. **Verified in Dev CI on Linux: commands 1, 2, 3 and 5 were run and passed. Command 4 is unverified. Not run on the build machine, where Windows has no Docker.**
 
-**Dev CI.** [.github/workflows/dev-ci.yml](.github/workflows/dev-ci.yml) runs on every push to `main`, on every pull request, and by hand from the Actions tab. **Verified: run on GitHub on 2026-12-08, and all three jobs passed.** It has three jobs:
-
-| Job | Runs | On |
+| # | Purpose | Command |
 | --- | --- | --- |
-| `gate` | `npm ci`, then `npm run gate -- --local`: all five stages | Linux |
-| `compose` | Compose-mode commands 1, 2, 3 and 5 above, as written | Linux |
-| `tools` | `npm test` in `ui/` and in `simulator/` | Linux |
+| 1 | Deploy from a clean checkout | `docker compose up --build --wait` |
+| 2 | Replay the fixture and verify it through the running app | `docker compose run --rm acceptance fixture` |
+| 3 | Verify all other requirements | `docker compose run --rm acceptance` |
+| 4 | Latency probe (optional) | `docker compose run --rm acceptance performance` |
+| 5 | Tear down | `docker compose down --volumes` |
 
-The status rests on [run 3](https://github.com/LeeShyanYeong/AI--SSE-Assesment/actions/runs/48017863978), a push of commit `ae6623b` on 2026-12-08 at 08:15 UTC: `gate` passed in 3 minutes 37 seconds, `compose` in 50 seconds and `tools` in 7 seconds. It is the first recorded run of Compose mode and of the gate on Linux. GitHub lists no run 1 or 2, so their results are not recorded here. The workflow is also checked by parsing it (`scripts/ci.test.mjs`, part of the unit tests), which fails when its commands differ from the tables above or from `package.json`. Each job keeps its reports as a build artifact for 14 days.
+Dev CI is the automated check that GitHub runs on every push: the quality gate, the Compose commands and the tools' tests.
 
-**Web UI (optional, not a submission command).** `npm run start:all` does what `npm run start:local` does and also starts a simple web page at `http://localhost:8081` (`UI_PORT`), described in [ui/README.md](ui/README.md). It stops like L6. The UI is a standalone tool beside the app, like the simulator: it adds nothing to the app, the gate does not run its tests (Dev CI does, with `npm test` in `ui/` and in `simulator/`), and `start:local` is unchanged. `node ui/serve.mjs` starts the UI alone against an app that is already running.
+## The quality gate
 
-**Demo (optional, not a submission command).** `npm run demo` (`scripts/demo.mjs`) checks a running app with the [telemetry simulator](simulator/README.md), step by step, as the [Quick start](#quick-start) describes. It only calls the endpoints of blueprint §8.1 and runs `simulator/simulate.mjs`. It adds nothing to the app, and the gate does not run it.
+The quality gate is one command that runs every automated check of the project. A change to the app counts as done only when the gate passes.
 
-A set is marked verified only once its commands were run and passed, and each mark says where: on the build machine or in Dev CI. Reports of each acceptance run go to `acceptance/reports/` (HTML and JSON). `npm run acceptance:local -- features/functional/01_register.feature` runs one feature file.
+```sh
+npm run gate
+```
 
-Three local identities exist: one operator per tenant (the spec's two test identities) and a telemetry gateway that posts the simulated readings (blueprint §8.1).
+Stop the app first, because the gate starts its own copy. It takes 4 to 15 minutes, depending on the machine. It runs five stages in order, stops at the first one that fails, and ends with `GATE PASSED: all five stages are green.`
 
-The app is built in TypeScript on Node.js (blueprint §9.4, ADR-011), following [AGENTS.md](AGENTS.md). The acceptance runner is a separate npm workspace in `acceptance/` (cucumber-js, plain JavaScript ES modules).
+| # | Stage | The question it answers | It passes when |
+| --- | --- | --- | --- |
+| 1 | Build | Is the code well-formed? | There are no style or type errors, no part of the app reaches into another part, and the app compiles. |
+| 2 | Unit tests | Does each small piece of logic give the right answer? | Every test passes. These tests use no database, no network and no real time, so they run in seconds. |
+| 3 | Coverage | Do the tests run all of the critical code? | The tests run 100% of the lines and branches of the critical code. |
+| 4 | Mutation testing | Would the tests notice a bug? | A tool plants small bugs in the critical code, one at a time, and runs the tests again. At least 85% of the planted bugs must make a test fail. |
+| 5 | Acceptance | Does the running app do what the spec says? | The integration tests pass against a real database, the app starts, and every scenario passes through its API. |
+
+Some terms:
+
+- **Critical code** is the code that holds the rules: source periods, duplicates, freshness, time and the clock, tokens, input checks and error answers.
+- **A planted bug** is a small change, such as `<=` turned into `<`. Stage 4 shows whether the tests check the exact limits, such as five minutes and not a second more.
+- **Integration tests** cover what a scenario cannot show, such as two requests arriving at the same moment.
+- **Stage 5 mode.** Stage 5 runs in containers when the machine has Docker, and as plain Node.js processes when it does not. `npm run gate -- --local` always uses the second way.
+
+The gate is never made easier to pass: no skipped tests and no lowered limits. The rules are in [AGENTS.md](AGENTS.md), and the detail of each stage is in [docs/agents/gate.md](docs/agents/gate.md). The latest results are below.
+
+## Status
+
+**Built. The quality gate is green in local mode, on the build machine (Windows) and in Dev CI (Linux). Compose mode commands 1, 2, 3 and 5 passed in Dev CI. Compose mode is not verified on the build machine.** Last gate run on the build machine, on 2026-12-08:
+
+- 869 unit tests.
+- 100% coverage of the critical paths.
+- Mutation score 100%: 904 killed, 0 survived, and 9 runtime errors that are not counted.
+- 286 integration tests.
+- 64 of 64 acceptance scenarios: every scenario except the latency probe.
+
+One question is open for the owner: the asset IDs `.` and `..` are valid, but some clients cannot reach them. The detail is in [docs/verification.md](docs/verification.md).
+
+## When something goes wrong
+
+| You see | Do this |
+| --- | --- |
+| `Port 8080 (PORT) is already in use` (or 54329, 8081) | Something else uses that port. Pick other ports: `PORT=18080 LOCAL_DB_PORT=55329 UI_PORT=18081 npm run start:all` in bash, or `$env:PORT='18080'; $env:LOCAL_DB_PORT='55329'; $env:UI_PORT='18081'; npm run start:all` in PowerShell. Then add `--base-url http://localhost:18080` to the simulator. |
+| `Simulator stopped: GET /health could not reach the app` | Start the app with `npm run start:all` in another terminal. |
+| `422 FUTURE_MEASUREMENT` from the simulator or the web page | The clock is still set from a fixture or acceptance run. Restart `npm run start:all`. |
+| `An app already answers at http://localhost:8080` from the gate | Stop the running app (`Ctrl+C`, or `npm run stop:local`), then run the gate again. |
+| `npm warn EBADENGINE`, or odd failures with Node.js 20 or 23 | Use Node.js 22.12 or later on the 22 line, or 24 and up. |
+| An npm warning that `@embedded-postgres/windows-x64` has an install script not covered by `allowScripts` | Ignore it on Windows. The script only restores symbolic links, and the Windows package has none. |
+
+## Repository map
+
+| Path | For | What |
+| --- | --- | --- |
+| [spec/](spec/AI%20-%20SSE%20Assessment.md) | everyone | The assessment brief. It wins any disagreement. |
+| [acceptance/](acceptance/README.md) | everyone | The requirements as readable test scripts, which the commands above run. |
+| [simulator/](simulator/README.md) | everyone | The telemetry simulator. |
+| [ui/](ui/README.md) | everyone | The web page. |
+| [docs/verification.md](docs/verification.md) | everyone | What was run, where and when. |
+| [docs/manual-check.md](docs/manual-check.md) | everyone | Every requirement by hand, with curl. |
+| [architecture/architecture-blueprint.md](architecture/architecture-blueprint.md) | engineers | The design: assumptions, database, flows, edge cases, API and deployment. |
+| [architecture/index.html](architecture/index.html) | engineers | The design as diagrams. Open it in a browser. |
+| [architecture/adr/](architecture/adr) | engineers | Eleven decision records, each with its reasons. |
+| [.github/workflows/dev-ci.yml](.github/workflows/dev-ci.yml) | engineers | Dev CI. |
+| [AGENTS.md](AGENTS.md), [docs/agents/](docs/agents) | coding agents | The rules for changing this repository. |
+
+To change the design, change the blueprint, not `index.html` or `mermaid-theme.css`.
