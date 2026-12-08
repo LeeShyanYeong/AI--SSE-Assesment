@@ -22,6 +22,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "start": "node dist/main.js",
     "start:local": "node scripts/start-local.mjs",
+    "start:all": "node scripts/start-all.mjs",
     "stop:local": "node scripts/stop-local.mjs",
     "acceptance": "node scripts/acceptance-compose.mjs",
     "acceptance:local": "node scripts/acceptance-local.mjs",

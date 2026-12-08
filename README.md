@@ -51,6 +51,8 @@ After L3 the app still holds the fixture's final state with the clock pinned at 
 
 **Quality gate.** `npm run gate` runs build, unit tests, coverage of the critical paths, mutation testing and acceptance (integration tests, then every scenario except `@performance`), stopping at the first failure. Stage 5 uses Compose mode when `docker` is on the PATH and local mode otherwise; `npm run gate -- --local` forces local mode. In this build it ran in local mode only, and passed. Its Compose path (`npm run acceptance`) has never been run.
 
+**Web UI (optional, not a submission command).** `npm run start:all` does what `npm run start:local` does and also starts a simple web page at `http://localhost:8081` (`UI_PORT`), described in [ui/README.md](ui/README.md). It stops like L6. The UI is a standalone tool beside the app, like the simulator: it adds nothing to the app, the gate does not run its tests, and `start:local` is unchanged. `node ui/serve.mjs` starts the UI alone against an app that is already running.
+
 A set is marked verified only once its commands were run in the build and passed; Compose mode stays unverified on a build machine without Docker. Reports of each acceptance run go to `acceptance/reports/` (HTML and JSON). `npm run acceptance:local -- features/functional/01_register.feature` runs one feature file.
 
 Three local identities exist: one operator per tenant (the spec's two test identities) and a telemetry gateway that posts the simulated readings (blueprint §8.1).

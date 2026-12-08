@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inverter monitoring</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Inverter monitoring</h1>
+      <span id="health" class="pill" role="status">Checking the app…</span>
+      <label class="tenant">
+        Tenant
+        <select id="tenant">
+          <option value="tenant-a">Tenant A (plant P-A)</option>
+          <option value="tenant-b">Tenant B (plant P-B)</option>
+        </select>
+      </label>
+    </header>
+
+    <main>
+      <section class="panel forms" aria-label="Add an inverter">
+        <form id="register-form">
+          <h2>Register an inverter</h2>
+          <div class="row">
+            <label>
+              Asset ID
+              <input name="assetId" required maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="A1" autocomplete="off" />
+            </label>
+            <label>
+              Telemetry source ID
+              <input name="telemetrySourceId" required maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="S1" autocomplete="off" />
+            </label>
+            <button type="submit" class="primary">Register</button>
+          </div>
+        </form>
+        <form id="track-form">
+          <h2>Show an existing inverter</h2>
+          <div class="row">
+            <label>
+              Asset ID
+              <input name="assetId" required maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="A1" autocomplete="off" />
+            </label>
+            <button type="submit">Show</button>
+          </div>
+        </form>
+      </section>
+
+      <p id="notice" class="notice" role="status" hidden></p>
+
+      <section aria-labelledby="cards-title">
+        <div class="section-head">
+          <h2 id="cards-title">Inverters</h2>
+          <span id="updated" class="muted"></span>
+        </div>
+        <div id="cards" class="cards"></div>
+        <p id="cards-empty" class="muted" hidden>
+          No inverters shown yet. Register one, or show one that already exists. The app has no
+          endpoint that lists inverters, so this page remembers the ones you add, per tenant, in
+          this browser.
+        </p>
+      </section>
+
+      <section id="detail" class="panel" aria-labelledby="detail-title" hidden>
+        <div class="section-head">
+          <h2 id="detail-title"></h2>
+          <span id="detail-status"></span>
+        </div>
+        <p id="detail-error" class="notice error" hidden></p>
+        <div id="detail-body">
+          <dl id="detail-meta" class="meta"></dl>
+
+          <h3>Power (kW)</h3>
+          <p class="muted">Every reading of this inverter, from every source, by measurement time.</p>
+          <div id="chart" class="chart"></div>
+
+          <div class="forms">
+            <form id="send-form">
+              <h3>Send a test reading</h3>
+              <p class="muted">Posts as the telemetry gateway for the active source, measured now.</p>
+              <div class="row">
+                <label>
+                  Power (kW)
+                  <input name="powerKw" type="number" required min="0" max="1000000000" step="0.001" placeholder="40" />
+                </label>
+                <button type="submit">Send reading</button>
+              </div>
+            </form>
+            <form id="replace-form">
+              <h3>Replace the telemetry source</h3>
+              <p class="muted">Closes the active source now. A source ID can never be assigned again.</p>
+              <div class="row">
+                <label>
+                  New source ID
+                  <input name="newTelemetrySourceId" required maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="S4" autocomplete="off" />
+                </label>
+                <button type="submit">Replace source</button>
+              </div>
+            </form>
+          </div>
+
+          <h3>Source assignments</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Source</th><th>Valid from</th><th>Valid to</th></tr>
+              </thead>
+              <tbody id="assignments"></tbody>
+            </table>
+          </div>
+
+          <h3 id="readings-title">Readings</h3>
+          <div class="table-wrap scroll">
+            <table>
+              <thead>
+                <tr><th>Measured</th><th class="num">Power (kW)</th><th>Source</th><th>Event ID</th><th>Received</th></tr>
+              </thead>
+              <tbody id="readings"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
