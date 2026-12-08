@@ -38,8 +38,8 @@ Stop the UI server with `Ctrl+C`.
 | --- | --- | --- |
 | App status (top) | `GET /health` | Ready, not ready (`503`), or unreachable. |
 | Tenant selector | | Tenant A uses plant `P-A`, Tenant B uses plant `P-B` (the seed data). Each tenant has its own list of inverters. |
-| Inverter cards | `GET /inverters/{assetId}/latest` | Status (`FRESH`, `STALE`, `NO_READING`), latest power, active source, and the age of the reading at the app's `asOf` time. |
-| Detail: chart and readings table | `GET /inverters/{assetId}/history` | Every reading from every source, by measurement time. A dashed line marks each source replacement. The table lists the newest 200. |
+| Inverter cards | `GET /inverters/{assetId}/latest` | Status (`FRESH`, `STALE`, `NO_READING`), latest power, active source, the measurement time, and the age of the reading at the app's `asOf` time. |
+| Detail: chart and readings table | `GET /inverters/{assetId}/history` | Every reading from every source, by measurement time, oldest first. A dashed line marks each source replacement. The table lists the newest 200 and stays scrolled to the newest one unless you scroll up. |
 | Detail: source assignments | `GET /inverters/{assetId}` | Each source and its validity window. |
 | Register an inverter | `POST /plants/{plantId}/inverters` | |
 | Replace the telemetry source | `POST /inverters/{assetId}/replace` | Asks for confirmation first: readings of the old source measured from then on are rejected. The new source must not be active on any inverter; a retired source can be assigned again, to the same inverter or another. |

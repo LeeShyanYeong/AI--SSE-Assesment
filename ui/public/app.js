@@ -306,13 +306,13 @@ function cardBody(entry) {
       hasReading ? h('small', {}, ' kW') : null,
     ),
     h('span', { class: 'muted' }, `Source ${telemetrySourceId}`),
-    h(
-      'span',
-      { class: 'muted', title: hasReading ? measuredAt : null },
-      hasReading
-        ? `Measured ${formatAge(Date.parse(asOf) - Date.parse(measuredAt))}`
-        : 'Waiting for the first reading',
-    ),
+    // Requirements 2 and 3: the measurement time is shown, not only its age.
+    ...(hasReading
+      ? [
+          h('span', { class: 'muted', title: measuredAt }, `Measured ${formatInstant(measuredAt)}`),
+          h('span', { class: 'muted' }, formatAge(Date.parse(asOf) - Date.parse(measuredAt))),
+        ]
+      : [h('span', { class: 'muted' }, 'Waiting for the first reading')]),
   ];
 }
 
@@ -363,6 +363,8 @@ function timeCell(iso) {
 }
 
 let tablesKey = '';
+/** The inverter whose readings the table shows, to scroll a newly shown one to its newest row. */
+let readingsAsset = null;
 
 function renderDetail() {
   const section = $('detail');
@@ -418,15 +420,22 @@ function renderDetail() {
     ),
   );
 
+  // Oldest first, as requirement 2 orders history, so new readings join at the
+  // bottom. The table follows them while it is scrolled to the bottom, or when
+  // another inverter is shown; a reader who scrolled up keeps their place.
   const count = history.readings.length;
   $('readings-title').textContent =
     count > MAX_ROWS
-      ? `Readings (${count}; the newest ${MAX_ROWS} are listed)`
-      : `Readings (${count}, newest first)`;
+      ? `Readings (${count}, oldest first; the newest ${MAX_ROWS} are listed)`
+      : `Readings (${count}, oldest first)`;
+  const readingsWrap = $('readings').closest('.table-wrap');
+  const followNewest =
+    readingsAsset !== state.selected ||
+    readingsWrap.scrollHeight - readingsWrap.scrollTop - readingsWrap.clientHeight < 4;
+  readingsAsset = state.selected;
   $('readings').replaceChildren(
     ...history.readings
       .slice(-MAX_ROWS)
-      .reverse()
       .map((reading) =>
         h(
           'tr',
@@ -439,6 +448,9 @@ function renderDetail() {
         ),
       ),
   );
+  if (followNewest) {
+    readingsWrap.scrollTop = readingsWrap.scrollHeight;
+  }
 
   chartData = { readings: history.readings, assignments: details.assignments };
   drawChart();
