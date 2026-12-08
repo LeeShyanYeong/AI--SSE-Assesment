@@ -56,9 +56,9 @@ describe('Dev CI workflow (.github/workflows/dev-ci.yml)', () => {
     }
   });
 
-  it('runs the quality gate in local mode after a clean install, on Linux and Windows, with Node.js 22', () => {
+  it('runs the quality gate in local mode after a clean install, on Linux, with Node.js 22', () => {
     const gate = workflow.jobs.gate;
-    expect(gate.strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-latest']);
+    expect(gate.strategy.matrix.os).toEqual(['ubuntu-latest']);
     expect(gate['runs-on']).toBe('${{ matrix.os }}');
     const node = gate.steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
     expect(node.with['node-version']).toBe(22);

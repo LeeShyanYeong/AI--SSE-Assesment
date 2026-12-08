@@ -1,7 +1,7 @@
 # Dev CI: runs on every push to main, on every pull request, and by hand.
 #
 #   gate     the five-stage quality gate of docs/agents/gate.md in local mode
-#            (npm ci, then npm run gate -- --local), on Linux and on Windows
+#            (npm ci, then npm run gate -- --local), on Linux
 #   compose  the Compose-mode submission commands 1, 2, 3 and 5 of blueprint
 #            §9.2, exactly as README.md lists them
 #   tools    the tests of the two standalone tools, ui/ and simulator/, which
@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

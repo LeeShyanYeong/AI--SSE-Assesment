@@ -40,7 +40,7 @@ How the two modes start the app is in [run-modes](run-modes.md).
 
 | Job | Runs | On |
 | --- | --- | --- |
-| `gate` | `npm ci`, then `npm run gate -- --local`: all five stages | Linux and Windows |
+| `gate` | `npm ci`, then `npm run gate -- --local`: all five stages | Linux |
 | `compose` | Compose-mode commands 1, 2, 3 and 5 of blueprint §9.2, as `README.md` lists them | Linux |
 | `tools` | `npm test` in `ui/` and in `simulator/`, which the gate does not run | Linux |
 

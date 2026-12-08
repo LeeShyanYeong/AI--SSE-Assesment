@@ -263,7 +263,7 @@ The rehearsal ran on Windows with Node.js 24.23, not in the `node:22-bookworm-sl
 
 The limits:
 - A new worktree is close to a fresh clone, but it is not one.
-- The run was on Windows with Node.js 24.23, which `package.json` allows beside Node.js 22. Dev CI runs Node.js 22, on Linux and on Windows, and has not run yet.
+- The run was on Windows with Node.js 24.23, which `package.json` allows beside Node.js 22. Dev CI runs Node.js 22, on Linux only.
 - Another copy of the app held ports 8080 and 54329, so L2 to L5 ran with `PORT=28431` and `LOCAL_DB_PORT=54417` set (blueprint §9.3), not on the default ports.
 - L6 was done with `npm run stop:local`, because the build ran without an interactive terminal. It does what `Ctrl+C` does, but `Ctrl+C` itself was not tried.
 
@@ -284,7 +284,7 @@ After L3 the app still holds the fixture's final state with the clock pinned at 
 
 | Job | Runs | On |
 | --- | --- | --- |
-| `gate` | `npm ci`, then `npm run gate -- --local`: all five stages | Linux and Windows |
+| `gate` | `npm ci`, then `npm run gate -- --local`: all five stages | Linux |
 | `compose` | Compose-mode commands 1, 2, 3 and 5 above, as written | Linux |
 | `tools` | `npm test` in `ui/` and in `simulator/` | Linux |
 
