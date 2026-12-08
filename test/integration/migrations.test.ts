@@ -19,8 +19,23 @@ afterAll(async () => {
 });
 
 describe('migrations on an empty database', () => {
-  it('apply the schema and the seed, in order', async () => {
-    expect(await migrate(url, quiet)).toEqual(['1765000000001_schema', '1765000000002_seed']);
+  it('apply the schema, the seed and the source reassignment change, in order', async () => {
+    expect(await migrate(url, quiet)).toEqual([
+      '1765000000001_schema',
+      '1765000000002_seed',
+      '1765000000003_source_reassignment',
+    ]);
+  });
+
+  it('check ux_one_active_source before ex_source_windows on insert: the index is the older of the two', async () => {
+    // PostgreSQL checks the indexes of an INSERT in creation (OID) order. Two requests that claim one
+    // source must meet at the unique index, where the second waits and then fails, not at the
+    // exclusion constraint, where each would wait for the other (blueprint §5.5).
+    const { rows } = await pool.query<{ relname: string }>(
+      `SELECT c.relname FROM pg_class c
+       WHERE c.relname IN ('ux_one_active_source', 'ex_source_windows') ORDER BY c.oid`,
+    );
+    expect(rows.map((row) => row.relname)).toEqual(['ux_one_active_source', 'ex_source_windows']);
   });
 
   it('create every table of blueprint §5.2', async () => {

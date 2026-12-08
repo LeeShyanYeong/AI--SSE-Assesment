@@ -11,7 +11,7 @@ export type IngestionRefusal = 'UNKNOWN_SOURCE' | 'OUTSIDE_ASSIGNMENT_WINDOW' | 
 export interface IngestionFacts {
   /** Whether the source has an assignment at all (ever assigned). */
   readonly sourceKnown: boolean;
-  /** Whether that assignment's window holds `measuredAt` (asset management's K-1 rule). */
+  /** Whether a window of the source holds `measuredAt` (asset management's K-1 rule). */
   readonly insideWindow: boolean;
   readonly measuredAt: Instant;
   /** Server time, read after the assignment row is locked. */

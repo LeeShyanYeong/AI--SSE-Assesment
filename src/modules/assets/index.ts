@@ -37,9 +37,9 @@ export type { RegistrationRefusal } from './domain/registration.js';
 /** The part of Asset Management that ingestion uses (§4.3). */
 export interface AssignmentResolver {
   /**
-   * The source's assignment, locked FOR SHARE inside the caller's transaction
-   * `tx`, and whether its window holds `measuredAt`; undefined for a source
-   * never assigned.
+   * The source's assignments, locked FOR SHARE inside the caller's transaction
+   * `tx`, and the one whose window holds `measuredAt`, if any; undefined for a
+   * source never assigned.
    */
   resolveAssignment(
     tx: Queryable,

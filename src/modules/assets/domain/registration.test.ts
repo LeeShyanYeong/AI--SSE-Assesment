@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASSET_ID_UNIQUE_CONSTRAINT,
-  SOURCE_ID_UNIQUE_CONSTRAINT,
+  EXCLUSION_VIOLATION,
+  ONE_ACTIVE_SOURCE_INDEX,
+  SOURCE_WINDOWS_CONSTRAINT,
   UNIQUE_VIOLATION,
+  constraintConflictOf,
   decideRegistration,
-  uniqueConflictOf,
   type RegistrationFacts,
 } from './registration.js';
 
-const clear: RegistrationFacts = { plantInTenant: true, assetIdTaken: false, sourceEverAssigned: false };
+const clear: RegistrationFacts = { plantInTenant: true, assetIdTaken: false, sourceInUse: false };
 
 describe('decideRegistration (Flow A, in diagram order)', () => {
-  it('allows a registration when the plant is the tenant\'s, the asset ID is free and the source is new', () => {
+  it('allows a registration when the plant is the tenant\'s, the asset ID is free and the source is not in use', () => {
     expect(decideRegistration(clear)).toEqual({ ok: true });
   });
 
@@ -23,8 +25,8 @@ describe('decideRegistration (Flow A, in diagram order)', () => {
     expect(decideRegistration({ ...clear, assetIdTaken: true })).toEqual({ ok: false, refusal: 'ASSET_ID_TAKEN' });
   });
 
-  it('refuses a source that was ever assigned with SOURCE_IN_USE', () => {
-    expect(decideRegistration({ ...clear, sourceEverAssigned: true })).toEqual({
+  it('refuses a source in use (active on an asset) with SOURCE_IN_USE', () => {
+    expect(decideRegistration({ ...clear, sourceInUse: true })).toEqual({
       ok: false,
       refusal: 'SOURCE_IN_USE',
     });
@@ -32,57 +34,73 @@ describe('decideRegistration (Flow A, in diagram order)', () => {
 
   it('checks the plant before the asset ID and the source', () => {
     expect(
-      decideRegistration({ plantInTenant: false, assetIdTaken: true, sourceEverAssigned: true }),
+      decideRegistration({ plantInTenant: false, assetIdTaken: true, sourceInUse: true }),
     ).toEqual({ ok: false, refusal: 'NOT_FOUND' });
   });
 
   it('checks the asset ID before the source', () => {
-    expect(decideRegistration({ ...clear, assetIdTaken: true, sourceEverAssigned: true })).toEqual({
+    expect(decideRegistration({ ...clear, assetIdTaken: true, sourceInUse: true })).toEqual({
       ok: false,
       refusal: 'ASSET_ID_TAKEN',
     });
   });
 });
 
-describe('uniqueConflictOf (Flow A contract 3, Flow D contract 8)', () => {
-  it('uses the SQLSTATE of a unique violation', () => {
+describe('constraintConflictOf (Flow A contract 3, Flow D contract 8)', () => {
+  it('uses the SQLSTATEs of a unique violation and of an exclusion violation', () => {
     expect(UNIQUE_VIOLATION).toBe('23505');
+    expect(EXCLUSION_VIOLATION).toBe('23P01');
   });
 
-  it('names the constraints of blueprint §5.2 as PostgreSQL generates them', () => {
+  it('names the constraints of blueprint §5.2 as the migrations create them', () => {
     expect(ASSET_ID_UNIQUE_CONSTRAINT).toBe('inverter_assets_tenant_id_asset_id_key');
-    expect(SOURCE_ID_UNIQUE_CONSTRAINT).toBe('telemetry_source_assignments_telemetry_source_id_key');
+    expect(ONE_ACTIVE_SOURCE_INDEX).toBe('ux_one_active_source');
+    expect(SOURCE_WINDOWS_CONSTRAINT).toBe('ex_source_windows');
   });
 
   it('maps a race on the asset ID to ASSET_ID_TAKEN, the code of the pre-check', () => {
-    expect(uniqueConflictOf('23505', 'inverter_assets_tenant_id_asset_id_key')).toBe('ASSET_ID_TAKEN');
+    expect(constraintConflictOf('23505', 'inverter_assets_tenant_id_asset_id_key')).toBe('ASSET_ID_TAKEN');
   });
 
-  it('maps a race on the source ID to SOURCE_IN_USE, the code of the pre-check', () => {
-    expect(uniqueConflictOf('23505', 'telemetry_source_assignments_telemetry_source_id_key')).toBe(
-      'SOURCE_IN_USE',
-    );
+  it('maps a race on the source (a second active window) to SOURCE_IN_USE, the code of the pre-check', () => {
+    expect(constraintConflictOf('23505', 'ux_one_active_source')).toBe('SOURCE_IN_USE');
   });
 
-  it('maps nothing for another unique constraint', () => {
-    expect(uniqueConflictOf('23505', 'ux_one_active_assignment')).toBeUndefined();
-    expect(uniqueConflictOf('23505', 'inverter_assets_tenant_id_id_key')).toBeUndefined();
+  it('maps a window that overlaps another window of its source to SOURCE_IN_USE (E-33)', () => {
+    expect(constraintConflictOf('23P01', 'ex_source_windows')).toBe('SOURCE_IN_USE');
+  });
+
+  it('maps nothing for another unique or exclusion constraint', () => {
+    expect(constraintConflictOf('23505', 'ux_one_active_assignment')).toBeUndefined();
+    expect(constraintConflictOf('23505', 'inverter_assets_tenant_id_id_key')).toBeUndefined();
+    expect(constraintConflictOf('23505', 'telemetry_source_assignments_telemetry_source_id_key')).toBeUndefined();
+    expect(constraintConflictOf('23P01', 'telemetry_source_assignments_asset_pk_tstzrange_excl')).toBeUndefined();
+  });
+
+  it('maps nothing for a known constraint under the SQLSTATE of another kind of violation', () => {
+    expect(constraintConflictOf('23P01', 'inverter_assets_tenant_id_asset_id_key')).toBeUndefined();
+    expect(constraintConflictOf('23P01', 'ux_one_active_source')).toBeUndefined();
+    expect(constraintConflictOf('23505', 'ex_source_windows')).toBeUndefined();
   });
 
   it('maps nothing for another SQLSTATE on a known constraint', () => {
-    expect(uniqueConflictOf('23503', 'inverter_assets_tenant_id_asset_id_key')).toBeUndefined();
-    expect(uniqueConflictOf('40P01', 'telemetry_source_assignments_telemetry_source_id_key')).toBeUndefined();
+    expect(constraintConflictOf('23503', 'inverter_assets_tenant_id_asset_id_key')).toBeUndefined();
+    expect(constraintConflictOf('40P01', 'ux_one_active_source')).toBeUndefined();
+    expect(constraintConflictOf('40001', 'ex_source_windows')).toBeUndefined();
   });
 
   it('maps nothing when the SQLSTATE or the constraint is missing', () => {
-    expect(uniqueConflictOf(undefined, 'inverter_assets_tenant_id_asset_id_key')).toBeUndefined();
-    expect(uniqueConflictOf('23505', undefined)).toBeUndefined();
-    expect(uniqueConflictOf(undefined, undefined)).toBeUndefined();
+    expect(constraintConflictOf(undefined, 'inverter_assets_tenant_id_asset_id_key')).toBeUndefined();
+    expect(constraintConflictOf(undefined, 'ux_one_active_source')).toBeUndefined();
+    expect(constraintConflictOf(undefined, 'ex_source_windows')).toBeUndefined();
+    expect(constraintConflictOf('23505', undefined)).toBeUndefined();
+    expect(constraintConflictOf('23P01', undefined)).toBeUndefined();
+    expect(constraintConflictOf(undefined, undefined)).toBeUndefined();
   });
 
   it('does not treat inherited object keys as constraints', () => {
-    expect(uniqueConflictOf('23505', 'toString')).toBeUndefined();
-    expect(uniqueConflictOf('23505', '__proto__')).toBeUndefined();
-    expect(uniqueConflictOf('23505', 'constructor')).toBeUndefined();
+    expect(constraintConflictOf('23505', 'toString')).toBeUndefined();
+    expect(constraintConflictOf('23505', '__proto__')).toBeUndefined();
+    expect(constraintConflictOf('23505', 'constructor')).toBeUndefined();
   });
 });

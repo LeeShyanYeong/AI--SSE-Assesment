@@ -44,7 +44,8 @@ A `domain/` function takes plain values and returns a decision; it does no I/O a
 
 | Rule (blueprint) | Lives in |
 | --- | --- |
-| Half-open window `valid_from <= measured_at < valid_to` (K-1) | `modules/assets/domain` |
+| Half-open window `valid_from <= measured_at < valid_to`; the one window of a source that holds `measured_at` (K-1, ADR-003) | `modules/assets/domain` |
+| Source in use or free; a constraint violation on the source is `SOURCE_IN_USE` (Flow A contract 3, Flow D contracts 8 and 9) | `modules/assets/domain` |
 | Replacement allowed or `REPLACEMENT_CONFLICT` (Flow D contract 3) | `modules/assets/domain` |
 | Ingestion decision in Flow B order: unknown source, outside window, future skew | `modules/ingestion/domain` |
 | Freshness: at most five minutes is `FRESH`, no reading is `NO_READING` (K-3) | `modules/monitoring/domain` |

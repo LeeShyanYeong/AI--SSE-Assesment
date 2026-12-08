@@ -9,10 +9,10 @@ import type { Instant } from '../../platform/time/index.js';
 import {
   activeAssignmentOf,
   firstAssignment,
-  windowContains,
+  windowContaining,
   type AssignmentWindow,
 } from './domain/assignment.js';
-import { decideRegistration, uniqueConflictOf, type RegistrationRefusal } from './domain/registration.js';
+import { constraintConflictOf, decideRegistration, type RegistrationRefusal } from './domain/registration.js';
 import {
   decideReplacementInstant,
   decideReplacementTarget,
@@ -29,10 +29,10 @@ import {
   listAssignments,
   lockActiveAssignment,
   lockAsset,
-  lockAssignmentOfSource,
+  lockAssignmentsOfSource,
   newestMeasuredAtOfAssignment,
   plantExists,
-  sourceEverAssigned,
+  sourceInUse,
 } from './repository.js';
 
 export type { ReplacementRefusal } from './domain/replacement.js';
@@ -78,15 +78,17 @@ function constraintOf(error: unknown): string | undefined {
   return typeof constraint === 'string' ? constraint : undefined;
 }
 
-/** The unique-constraint conflict a failed transaction lost, if that is what failed. */
+/** The constraint conflict a failed transaction lost, if that is what failed. */
 function conflictOf(error: unknown): RegistrationRefusal | undefined {
-  return uniqueConflictOf(sqlStateOf(error), constraintOf(error));
+  return constraintConflictOf(sqlStateOf(error), constraintOf(error));
 }
 
 /**
  * Registers an inverter: the asset and its first assignment [now, open) in one
- * transaction (Flow A contract 1). A concurrent request that wins the race
- * leaves a unique violation, which maps to the pre-check's 409 code (contract 3).
+ * transaction (Flow A contract 1). The source must not be in use; a retired
+ * source is accepted (contract 2). A concurrent request that wins the race
+ * leaves a constraint violation, which maps to the pre-check's 409 code
+ * (contract 3).
  */
 export async function registerInverter(
   deps: AssetsDependencies,
@@ -98,7 +100,7 @@ export async function registerInverter(
       const decision = decideRegistration({
         plantInTenant: await plantExists(tx, tenantId, plantId),
         assetIdTaken: await assetIdTaken(tx, tenantId, assetId),
-        sourceEverAssigned: await sourceEverAssigned(tx, telemetrySourceId),
+        sourceInUse: await sourceInUse(tx, telemetrySourceId),
       });
       if (!decision.ok) {
         return decision;
@@ -140,7 +142,8 @@ export type ReplacementResult =
  * one READ COMMITTED transaction (contract 1), locks in the order of §5.5:
  *
  * 1. the asset row FOR NO KEY UPDATE, in the caller's tenant (404 outside it);
- * 2. new source never assigned (409 SOURCE_IN_USE);
+ * 2. new source not in use, on any asset of any tenant (409 SOURCE_IN_USE);
+ *    a retired source is accepted (contract 9);
  * 3. the active assignment row FOR NO KEY UPDATE, then `T = clock.now()`
  *    (contract 2);
  * 4. `T` after the window start and no old reading at or after `T`
@@ -149,7 +152,8 @@ export type ReplacementResult =
  *
  * Every refusal returns before any write, and every failure rolls back, so a
  * denied, rejected or failed replacement changes nothing (contract 5). A
- * unique violation on the new source lost to a concurrent request maps to
+ * constraint violation on the new source, lost to a concurrent request or
+ * from a window that would overlap an earlier one of that source, maps to
  * SOURCE_IN_USE (contract 8). A transaction aborted with 40P01/40001 is
  * retried by withTransaction and reads `T` again.
  */
@@ -164,7 +168,7 @@ export async function replaceSource(
       const asset = await lockAsset(tx, tenantId, assetId);
       const target = decideReplacementTarget({
         assetInTenant: asset !== undefined,
-        newSourceEverAssigned: asset !== undefined && (await sourceEverAssigned(tx, newTelemetrySourceId)),
+        newSourceInUse: asset !== undefined && (await sourceInUse(tx, newTelemetrySourceId)),
       });
       if (!target.ok) {
         return target;
@@ -208,39 +212,50 @@ export async function replaceSource(
   }
 }
 
-/** The assignment a reading resolves to (blueprint §4.3 `resolveAssignment`). */
-export interface ResolvedAssignment {
-  /** `telemetry_source_assignments.id`. */
-  readonly assignmentId: string;
-  readonly tenantId: string;
-  /** `inverter_assets.id` of the assigned asset. */
-  readonly assetPk: string;
-  readonly telemetrySourceId: string;
-  /** Whether the window holds the reading's `measuredAt` (K-1, half-open). */
-  readonly containsMeasuredAt: boolean;
-}
+/**
+ * What a reading of a known source resolves to (blueprint §4.3
+ * `resolveAssignment`): the assignment whose window holds the reading's
+ * `measuredAt` (K-1, half-open), or the fact that no window of the source does.
+ */
+export type ResolvedAssignment =
+  | { readonly containsMeasuredAt: false }
+  | {
+      readonly containsMeasuredAt: true;
+      /** `telemetry_source_assignments.id`. */
+      readonly assignmentId: string;
+      readonly tenantId: string;
+      /** `inverter_assets.id` of the assigned asset. */
+      readonly assetPk: string;
+      readonly telemetrySourceId: string;
+    };
 
 /**
- * The source's assignment, locked FOR SHARE in the caller's transaction, and
- * whether its window holds `measuredAt` (Flow B contracts 1 and 2). Undefined
- * when the source was never assigned. Ingestion never queries the assignment
- * table itself (§4.3).
+ * The source's assignments, locked FOR SHARE in the caller's transaction, and
+ * the one whose window holds `measuredAt` (Flow B contracts 1 and 2). A
+ * retired source that was assigned again has several windows, on one asset or
+ * on several; they never overlap, so at most one holds the reading (ADR-003).
+ * Undefined when the source was never assigned. Ingestion never queries the
+ * assignment table itself (§4.3).
  */
 export async function resolveAssignment(
   tx: Queryable,
   telemetrySourceId: string,
   measuredAt: Instant,
 ): Promise<ResolvedAssignment | undefined> {
-  const row = await lockAssignmentOfSource(tx, telemetrySourceId);
-  if (row === undefined) {
+  const rows = await lockAssignmentsOfSource(tx, telemetrySourceId);
+  if (rows.length === 0) {
     return undefined;
   }
+  const row = windowContaining(rows, measuredAt);
+  if (row === undefined) {
+    return { containsMeasuredAt: false };
+  }
   return {
+    containsMeasuredAt: true,
     assignmentId: row.id,
     tenantId: row.tenantId,
     assetPk: row.assetPk,
     telemetrySourceId: row.telemetrySourceId,
-    containsMeasuredAt: windowContains(row, measuredAt),
   };
 }
 

@@ -53,12 +53,13 @@ export async function assetIdTaken(tx: Queryable, tenantId: string, assetId: str
 }
 
 /**
- * Whether the source was ever assigned, to any asset of any tenant: source IDs
- * are global (blueprint A-8), so this one query is deliberately not tenant-scoped.
+ * Whether the source has an active assignment, on any asset of any tenant:
+ * source IDs are global (blueprint A-8), so this one query is deliberately not
+ * tenant-scoped. A retired source has none (ADR-003, §5.4).
  */
-export async function sourceEverAssigned(tx: Queryable, telemetrySourceId: string): Promise<boolean> {
+export async function sourceInUse(tx: Queryable, telemetrySourceId: string): Promise<boolean> {
   const result = await tx.query(
-    'SELECT 1 FROM telemetry_source_assignments WHERE telemetry_source_id = $1',
+    'SELECT 1 FROM telemetry_source_assignments WHERE telemetry_source_id = $1 AND valid_to IS NULL',
     [telemetrySourceId],
   );
   return result.rows.length > 0;
@@ -164,14 +165,17 @@ export interface AssignmentRow {
 }
 
 /**
- * The source's assignment, locked FOR SHARE until the caller's transaction
- * ends (blueprint §5.4, §5.5): many readings share it, a replacement waits for
- * them. Source IDs are global and assigned once, so there is at most one row.
+ * Every assignment of the source, oldest first, locked FOR SHARE until the
+ * caller's transaction ends (blueprint §5.4, §5.5): many readings share the
+ * rows, a replacement waits for them. Source IDs are global, so the rows can
+ * belong to several assets and tenants: one row per window, a single row
+ * unless the source was retired and assigned again (ADR-003). Empty when the
+ * source was never assigned.
  */
-export async function lockAssignmentOfSource(
+export async function lockAssignmentsOfSource(
   tx: Queryable,
   telemetrySourceId: string,
-): Promise<AssignmentRow | undefined> {
+): Promise<AssignmentRow[]> {
   const result = await tx.query<{
     id: string;
     tenant_id: string;
@@ -182,20 +186,18 @@ export async function lockAssignmentOfSource(
     `SELECT id, tenant_id, asset_pk, valid_from, valid_to
      FROM telemetry_source_assignments
      WHERE telemetry_source_id = $1
+     ORDER BY valid_from, id
      FOR SHARE`,
     [telemetrySourceId],
   );
-  const row = result.rows[0];
-  return row === undefined
-    ? undefined
-    : {
-        id: row.id,
-        tenantId: row.tenant_id,
-        assetPk: row.asset_pk,
-        telemetrySourceId,
-        validFrom: parseDatabaseInstant(row.valid_from),
-        validTo: row.valid_to === null ? null : parseDatabaseInstant(row.valid_to),
-      };
+  return result.rows.map((row) => ({
+    id: row.id,
+    tenantId: row.tenant_id,
+    assetPk: row.asset_pk,
+    telemetrySourceId,
+    validFrom: parseDatabaseInstant(row.valid_from),
+    validTo: row.valid_to === null ? null : parseDatabaseInstant(row.valid_to),
+  }));
 }
 
 /** The active assignment of an asset, as a replacement needs it. */

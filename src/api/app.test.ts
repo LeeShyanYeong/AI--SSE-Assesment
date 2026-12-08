@@ -468,7 +468,7 @@ describe('errors', () => {
     expect(response.statusCode).toBe(409);
     expect(response.json()).toEqual({
       code: 'SOURCE_IN_USE',
-      message: 'The telemetry source ID has already been assigned.',
+      message: 'The telemetry source ID is assigned to an inverter.',
     });
   });
 

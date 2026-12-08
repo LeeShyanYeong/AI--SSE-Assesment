@@ -701,7 +701,8 @@ onSubmit('replace-form', async (form) => {
   const newTelemetrySourceId = form.elements.newTelemetrySourceId.value.trim();
   const confirmed = window.confirm(
     `Replace source ${current} of inverter ${assetId} with ${newTelemetrySourceId}?\n\n` +
-      `Readings from ${current} measured after now will be rejected, and neither source ID can be assigned again.`,
+      `Readings from ${current} measured from now on will be rejected. ` +
+      `${current} becomes free and can be assigned again later, to this or another inverter.`,
   );
   if (!confirmed) {
     return null;

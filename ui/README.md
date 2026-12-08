@@ -42,7 +42,7 @@ Stop the UI server with `Ctrl+C`.
 | Detail: chart and readings table | `GET /inverters/{assetId}/history` | Every reading from every source, by measurement time. A dashed line marks each source replacement. The table lists the newest 200. |
 | Detail: source assignments | `GET /inverters/{assetId}` | Each source and its validity window. |
 | Register an inverter | `POST /plants/{plantId}/inverters` | |
-| Replace the telemetry source | `POST /inverters/{assetId}/replace` | Asks for confirmation first: a source ID can never be assigned again. |
+| Replace the telemetry source | `POST /inverters/{assetId}/replace` | Asks for confirmation first: readings of the old source measured from then on are rejected. The new source must not be active on any inverter; a retired source can be assigned again, to the same inverter or another. |
 | Send a test reading | `POST /telemetry/readings` | Sent as the telemetry gateway for the active source, measured at this machine's current time. |
 
 An error from the app is shown as it came: status, code and message, for example `409 SOURCE_IN_USE`.

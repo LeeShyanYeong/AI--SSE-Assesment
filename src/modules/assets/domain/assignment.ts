@@ -29,6 +29,19 @@ export function windowContains(
   return window.validFrom <= instant && (window.validTo === null || instant < window.validTo);
 }
 
+/**
+ * The window that holds the instant, among the windows of one source, or
+ * undefined when none does. A retired source may be assigned again, so a
+ * source can have several windows; they never overlap (ADR-003), so at most
+ * one holds any instant (Flow B contract 1).
+ */
+export function windowContaining<W extends Pick<AssignmentWindow, 'validFrom' | 'validTo'>>(
+  windows: readonly W[],
+  instant: Instant,
+): W | undefined {
+  return windows.find((window) => windowContains(window, instant));
+}
+
 /** The active assignment: the window whose end is open. */
 export function activeAssignmentOf(
   windows: readonly AssignmentWindow[],

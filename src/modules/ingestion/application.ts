@@ -1,7 +1,7 @@
 /**
  * Telemetry Ingestion use case (blueprint Flow B). One READ COMMITTED
- * transaction: resolve and lock the assignment (FOR SHARE, through Asset
- * Management), read the clock, ask domain/ for the decision, insert once.
+ * transaction: resolve and lock the source's assignments (FOR SHARE, through
+ * Asset Management), read the clock, ask domain/ for the decision, insert once.
  */
 import type { AssignmentResolver } from '../assets/index.js';
 import type { Clock } from '../../platform/clock/index.js';
@@ -51,7 +51,7 @@ export async function ingestReading(deps: IngestionDependencies, reading: Readin
     if (!decision.ok) {
       return { outcome: 'REJECTED', refusal: decision.refusal };
     }
-    if (assignment === undefined) {
+    if (assignment === undefined || !assignment.containsMeasuredAt) {
       throw new Error('An accepted reading must have an assignment.');
     }
     const inserted = await insertReading(tx, {

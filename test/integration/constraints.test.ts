@@ -98,17 +98,48 @@ describe('blueprint §5.3: rules the database enforces', () => {
     await expect(asset('tenant-b', 'P-B', 'A1')).resolves.toBeTypeOf('string');
   });
 
-  it('source ID is new and unused: UNIQUE (telemetry_source_id), across tenants and assets', async () => {
+  it('a source is active on one asset at most, across tenants and assets: ux_one_active_source', async () => {
     const a1 = await asset('tenant-a', 'P-A', 'A1');
     const b1 = await asset('tenant-b', 'P-B', 'B1');
-    await assignment('tenant-a', a1, 'S1', '2026-01-15T10:00:00Z', '2026-01-15T10:21:00Z');
+    await assignment('tenant-a', a1, 'S1', '2026-01-15T10:00:00Z');
+    // Two open windows of one source also overlap, but the unique index is the older of
+    // the two and is checked first: a race on a source meets here (blueprint §5.5).
     expect(
       await refused(
         `INSERT INTO telemetry_source_assignments (tenant_id, asset_pk, telemetry_source_id, valid_from)
-         VALUES ('tenant-b', $1, 'S1', '2026-01-15T10:00:00Z')`,
+         VALUES ('tenant-b', $1, 'S1', '2026-01-15T11:00:00Z')`,
         [b1],
       ),
-    ).toEqual({ code: '23505', constraint: 'telemetry_source_assignments_telemetry_source_id_key' });
+    ).toEqual({ code: '23505', constraint: 'ux_one_active_source' });
+    // Another source on that asset is fine.
+    await expect(assignment('tenant-b', b1, 'S2', '2026-01-15T11:00:00Z')).resolves.toBeTypeOf('string');
+  });
+
+  it('windows of one source never overlap, across tenants and assets: ex_source_windows', async () => {
+    const a1 = await asset('tenant-a', 'P-A', 'A1');
+    const b1 = await asset('tenant-b', 'P-B', 'B1');
+    await assignment('tenant-a', a1, 'S1', '2026-01-15T10:00:00Z', '2026-01-15T10:30:00Z');
+    const insert = `INSERT INTO telemetry_source_assignments (tenant_id, asset_pk, telemetry_source_id, valid_from, valid_to)
+                    VALUES ('tenant-b', $1, 'S1', $2, $3)`;
+    // A closed window that starts one microsecond inside the retired one.
+    expect(await refused(insert, [b1, '2026-01-15T10:29:59.999999Z', '2026-01-15T10:45:00Z'])).toEqual({
+      code: '23P01',
+      constraint: 'ex_source_windows',
+    });
+    // An open window that starts inside the retired one (the clock moved backwards, E-33).
+    expect(await refused(insert, [b1, '2026-01-15T10:29:59.999999Z', null])).toEqual({
+      code: '23P01',
+      constraint: 'ex_source_windows',
+    });
+    // A retired source may be assigned again (ADR-003): half-open windows that touch at T do not overlap.
+    await expect(assignment('tenant-b', b1, 'S1', '2026-01-15T10:30:00Z')).resolves.toBeTypeOf('string');
+  });
+
+  it('a retired source may return to the asset it came from, with a gap between its windows', async () => {
+    const a1 = await asset('tenant-a', 'P-A', 'A1');
+    await assignment('tenant-a', a1, 'S1', '2026-01-15T10:00:00Z', '2026-01-15T10:21:00Z');
+    await assignment('tenant-a', a1, 'S4', '2026-01-15T10:21:00Z', '2026-01-15T10:30:00Z');
+    await expect(assignment('tenant-a', a1, 'S1', '2026-01-15T10:30:00Z')).resolves.toBeTypeOf('string');
   });
 
   it('one active source per asset: ux_one_active_assignment', async () => {

@@ -45,7 +45,7 @@ describe('error table (blueprint §8.3)', () => {
       FORBIDDEN: 'This identity may not call this endpoint.',
       NOT_FOUND: 'Not found.',
       ASSET_ID_TAKEN: 'The asset ID already exists in this tenant.',
-      SOURCE_IN_USE: 'The telemetry source ID has already been assigned.',
+      SOURCE_IN_USE: 'The telemetry source ID is assigned to an inverter.',
       REPLACEMENT_CONFLICT: 'The replacement conflicts with the active assignment.',
       UNKNOWN_SOURCE: 'The telemetry source ID has never been assigned.',
       OUTSIDE_ASSIGNMENT_WINDOW: "The reading was measured outside its source's assignment period.",
@@ -77,7 +77,7 @@ describe('errorResponse', () => {
   it('builds the one error shape with the status of the code', () => {
     expect(errorResponse('SOURCE_IN_USE')).toEqual({
       status: 409,
-      body: { code: 'SOURCE_IN_USE', message: 'The telemetry source ID has already been assigned.' },
+      body: { code: 'SOURCE_IN_USE', message: 'The telemetry source ID is assigned to an inverter.' },
     });
   });
 

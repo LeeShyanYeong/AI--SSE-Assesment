@@ -315,6 +315,110 @@ describe('E-23: ingestion racing repeated replacements of one asset', () => {
     expect((await storedReadings()).sort()).toEqual(expectedStored.sort());
   }, 120_000);
 
+  it('holds when the asset swings between two sources, each retired and assigned again (ADR-003)', async () => {
+    const retriesBefore = transactionRetries(server.pool);
+    const start = instant('2026-01-15T10:00:00Z');
+    let active = 'S1';
+    const assigned = new Set(['S1']);
+    const requests: { source: string; event: string; measured: Instant; status: number; code?: string }[] = [];
+    const replacements: { round: number; status: number; code?: string }[] = [];
+    const rounds = 12;
+    const readingsPerRound = 36;
+
+    for (let round = 1; round <= rounds; round += 1) {
+      const t = start + BigInt(round) * MICROS_PER_MINUTE;
+      await pin(t);
+      const current = active;
+      const next = current === 'S1' ? 'S2' : 'S1';
+      // Odd rounds race readings of the active source measured at and after T
+      // against the replacement: whichever commits first decides (409 or 422).
+      const racing = round % 2 === 1;
+      const planned: { source: string; event: string; measured: Instant }[] = [];
+      for (let n = 0; n < readingsPerRound; n += 1) {
+        const event = `s${String(round)}-${String(n)}`;
+        const earlier = t - 1n - BigInt(n) * 11n * MICROS_PER_SECOND;
+        if (n % 3 === 0) {
+          const offsets = racing ? [0n, 10n * MICROS_PER_SECOND, -1n, -30n * MICROS_PER_SECOND] : [-1n, -20n * MICROS_PER_SECOND];
+          planned.push({ source: current, event, measured: t + (offsets[n % offsets.length] ?? 0n) });
+        } else if (n % 3 === 1 && assigned.has(next)) {
+          // The source about to return, measured before T: inside one of its
+          // earlier windows, or between two of them.
+          planned.push({ source: next, event, measured: earlier });
+        } else {
+          // The active source, measured across its earlier windows and the gaps between them.
+          planned.push({ source: current, event, measured: earlier });
+        }
+      }
+      const half = readingsPerRound / 2;
+      const sent = planned.map(async (reading) => {
+        const response = await post(reading.source, reading.event, formatInstant(reading.measured));
+        requests.push({ ...reading, status: response.statusCode, code: response.json<{ code?: string }>().code });
+      });
+      const replacement = (async () => {
+        const response = await replace('A1', next);
+        replacements.push({ round, status: response.statusCode, code: response.json<{ code?: string }>().code });
+        if (response.statusCode === 200) {
+          assigned.add(next);
+          active = next;
+        }
+      })();
+      await Promise.all([...sent.slice(0, half), replacement, ...sent.slice(half)]);
+      if (!racing) {
+        expect(replacements[replacements.length - 1]).toEqual({ round, status: 200, code: undefined });
+      }
+    }
+
+    for (const request of requests) {
+      expect([201, 422]).toContain(request.status);
+      if (request.status === 422) {
+        expect(request.code).toBe('OUTSIDE_ASSIGNMENT_WINDOW');
+      }
+    }
+    for (const replacement of replacements) {
+      expect([200, 409]).toContain(replacement.status);
+      if (replacement.status === 409) {
+        expect(replacement.code).toBe('REPLACEMENT_CONFLICT');
+      }
+    }
+    expect(retriesSince(retriesBefore)).toEqual({});
+    expect(await readingsOutsideTheirWindow()).toEqual([]);
+
+    // The windows of A1 form one chain [from, to) that alternates S1, S2, S1, ... with one open window.
+    const windows = await windowsOf('A1');
+    expect(windows.length).toBeGreaterThan(rounds / 2);
+    windows.forEach((window, index) => {
+      const following = windows[index + 1];
+      expect(window.source).toBe(index % 2 === 0 ? 'S1' : 'S2');
+      expect(window.to).toBe(following === undefined ? null : following.from);
+    });
+
+    // A reading was accepted exactly when one of the final windows of its source holds it. A closed
+    // window never changes, the open one only shrinks, and a window that opens later starts after
+    // every reading sent before it, so a refused reading stays outside for good.
+    const holding = (request: { source: string; measured: Instant }): number =>
+      windows.findIndex(
+        (w) => w.source === request.source && w.from <= request.measured && (w.to === null || request.measured < w.to),
+      );
+    const lastWindowOf = (source: string): number => windows.map((w) => w.source).lastIndexOf(source);
+    const expectedStored: string[] = [];
+    let storedInAnEarlierWindow = 0;
+    let refusedBetweenWindows = 0;
+    for (const request of requests) {
+      const index = holding(request);
+      expect({ ...request, inside: index >= 0 }).toMatchObject({ inside: request.status === 201 });
+      if (index >= 0) {
+        expectedStored.push(`${request.source}/${request.event}`);
+        storedInAnEarlierWindow += index < lastWindowOf(request.source) ? 1 : 0;
+      } else if (windows.some((w) => w.source === request.source && w.from > request.measured)) {
+        refusedBetweenWindows += windows.some((w) => w.source === request.source && w.from < request.measured) ? 1 : 0;
+      }
+    }
+    expect((await storedReadings()).sort()).toEqual(expectedStored.sort());
+    // The run did exercise a source with several windows.
+    expect(storedInAnEarlierWindow).toBeGreaterThan(0);
+    expect(refusedBetweenWindows).toBeGreaterThan(0);
+  }, 120_000);
+
   it('readings that arrive while a replacement holds the window wait for it and are judged against the closed window', async () => {
     // The free race above rarely lands a reading between the replacement's
     // close of the window and its commit. Here a rival transaction holds that

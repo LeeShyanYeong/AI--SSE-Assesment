@@ -95,11 +95,71 @@ describe('POST /plants/{plantId}/inverters', () => {
     expect(await count('telemetry_source_assignments')).toBe(1);
   });
 
-  it('treats source IDs as global: another tenant cannot reuse S1', async () => {
+  it('treats source IDs as global: another tenant cannot use S1 while it is active', async () => {
     await register(TENANT_A, 'P-A', { assetId: 'A1', telemetrySourceId: 'S1' });
     const response = await register(TENANT_B, 'P-B', { assetId: 'B1', telemetrySourceId: 'S1' });
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ code: 'SOURCE_IN_USE' });
+  });
+
+  describe('a retired source (ADR-003, E-28, E-33)', () => {
+    /** A1 held S1 from 09:00 until `retiredAt`, then S2: S1 is retired. */
+    async function a1RetiredS1At(retiredAt: string): Promise<void> {
+      await server.pool.query(
+        `WITH asset AS (
+           INSERT INTO inverter_assets (tenant_id, plant_id, asset_id, registered_at)
+           VALUES ('tenant-a', 'P-A', 'A1', '2026-01-15T09:00:00Z') RETURNING tenant_id, id)
+         INSERT INTO telemetry_source_assignments (tenant_id, asset_pk, telemetry_source_id, valid_from, valid_to)
+         SELECT tenant_id, id, 'S1', '2026-01-15T09:00:00Z'::timestamptz, $1::timestamptz FROM asset
+         UNION ALL
+         SELECT tenant_id, id, 'S2', $1::timestamptz, NULL FROM asset`,
+        [retiredAt],
+      );
+    }
+
+    async function windowsOf(source: string) {
+      const { rows } = await server.pool.query<{ asset_id: string; tenant_id: string; valid_from: string; valid_to: string | null }>(
+        `SELECT a.asset_id, s.tenant_id, s.valid_from, s.valid_to
+         FROM telemetry_source_assignments s JOIN inverter_assets a ON a.id = s.asset_pk
+         WHERE s.telemetry_source_id = $1 ORDER BY s.valid_from`,
+        [source],
+      );
+      return rows;
+    }
+
+    it.each([
+      ['the same tenant', TENANT_A, 'P-A', 'A2', 'tenant-a'],
+      ['another tenant', TENANT_B, 'P-B', 'B1', 'tenant-b'],
+    ])('can be registered again by %s; its earlier window is unchanged', async (_who, headers, plant, asset, tenant) => {
+      await a1RetiredS1At('2026-01-15T09:30:00Z');
+      const response = await register(headers, plant, { assetId: asset, telemetrySourceId: 'S1' });
+      expect(response.statusCode).toBe(201);
+      expect(response.json()).toEqual({
+        assetId: asset,
+        plantId: plant,
+        telemetrySourceId: 'S1',
+        assignedFrom: '2026-01-15T10:00:00.123456Z',
+      });
+      expect(await windowsOf('S1')).toEqual([
+        { asset_id: 'A1', tenant_id: 'tenant-a', valid_from: '2026-01-15 09:00:00+00', valid_to: '2026-01-15 09:30:00+00' },
+        { asset_id: asset, tenant_id: tenant, valid_from: '2026-01-15 10:00:00.123456+00', valid_to: null },
+      ]);
+    });
+
+    it('can be registered at the very instant it was retired: the windows touch', async () => {
+      await a1RetiredS1At('2026-01-15T10:00:00.123456Z');
+      expect((await register(TENANT_B, 'P-B', { assetId: 'B1', telemetrySourceId: 'S1' })).statusCode).toBe(201);
+    });
+
+    it('is refused with 409 SOURCE_IN_USE while its last window ends after now (the clock moved backwards), storing nothing', async () => {
+      await a1RetiredS1At('2026-01-15T10:00:00.123457Z');
+      const response = await register(TENANT_B, 'P-B', { assetId: 'B1', telemetrySourceId: 'S1' });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'SOURCE_IN_USE' });
+      // Rolled back as a whole: no asset B1 without an assignment.
+      expect(await count('inverter_assets')).toBe(1);
+      expect(await windowsOf('S1')).toHaveLength(1);
+    });
   });
 
   it('allows the same asset ID in another tenant', async () => {
@@ -152,7 +212,7 @@ describe('POST /plants/{plantId}/inverters', () => {
     expect(await count('inverter_assets')).toBe(0);
   });
 
-  describe('a unique violation from a race maps to the pre-check\'s code (Flow A contract 3)', () => {
+  describe('a constraint violation from a race maps to the pre-check\'s code (Flow A contract 3)', () => {
     /**
      * Another transaction inserts the conflicting row and holds it uncommitted,
      * so the registration's pre-check cannot see it and its INSERT waits on the
@@ -191,12 +251,13 @@ describe('POST /plants/{plantId}/inverters', () => {
     }
 
     it('maps a lost race on the source ID to 409 SOURCE_IN_USE', async () => {
-      await register(TENANT_B, 'P-B', { assetId: 'B1', telemetrySourceId: 'S0' });
       const response = await raceAgainst(
-        // A closed window before B1's active one: no overlap, not a second active window.
-        `INSERT INTO telemetry_source_assignments (tenant_id, asset_pk, telemetry_source_id, valid_from, valid_to)
-         SELECT tenant_id, id, 'S1', '2026-01-15T09:00:00Z', '2026-01-15T09:30:00Z'
-         FROM inverter_assets WHERE asset_id = 'B1'`,
+        // Tenant B's B1 takes S1 as its active source: a second active window of S1 is refused.
+        `WITH asset AS (
+           INSERT INTO inverter_assets (tenant_id, plant_id, asset_id, registered_at)
+           VALUES ('tenant-b', 'P-B', 'B1', '2026-01-15T09:00:00Z') RETURNING tenant_id, id)
+         INSERT INTO telemetry_source_assignments (tenant_id, asset_pk, telemetry_source_id, valid_from)
+         SELECT tenant_id, id, 'S1', '2026-01-15T09:00:00Z' FROM asset`,
         { assetId: 'A1', telemetrySourceId: 'S1' },
       );
       expect(response.statusCode).toBe(409);

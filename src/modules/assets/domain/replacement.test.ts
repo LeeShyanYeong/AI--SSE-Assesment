@@ -14,26 +14,26 @@ const TEN = 1_768_471_200n * SECOND;
 const T = TEN + 21n * MINUTE;
 
 describe('decideReplacementTarget (Flow D stage 1: asset, then new source)', () => {
-  it('allows an asset of the tenant and a source never assigned', () => {
-    expect(decideReplacementTarget({ assetInTenant: true, newSourceEverAssigned: false })).toEqual({ ok: true });
+  it('allows an asset of the tenant and a source that is not in use (never assigned, or retired)', () => {
+    expect(decideReplacementTarget({ assetInTenant: true, newSourceInUse: false })).toEqual({ ok: true });
   });
 
   it('refuses an asset outside the caller\'s tenant with NOT_FOUND', () => {
-    expect(decideReplacementTarget({ assetInTenant: false, newSourceEverAssigned: false })).toEqual({
+    expect(decideReplacementTarget({ assetInTenant: false, newSourceInUse: false })).toEqual({
       ok: false,
       refusal: 'NOT_FOUND',
     });
   });
 
-  it('refuses a source that was ever assigned (in use, retired or active) with SOURCE_IN_USE', () => {
-    expect(decideReplacementTarget({ assetInTenant: true, newSourceEverAssigned: true })).toEqual({
+  it('refuses a source in use (active on this asset or another) with SOURCE_IN_USE', () => {
+    expect(decideReplacementTarget({ assetInTenant: true, newSourceInUse: true })).toEqual({
       ok: false,
       refusal: 'SOURCE_IN_USE',
     });
   });
 
   it('checks the asset before the source (contract 7)', () => {
-    expect(decideReplacementTarget({ assetInTenant: false, newSourceEverAssigned: true })).toEqual({
+    expect(decideReplacementTarget({ assetInTenant: false, newSourceInUse: true })).toEqual({
       ok: false,
       refusal: 'NOT_FOUND',
     });
@@ -120,21 +120,27 @@ describe('replaceWindows (K-1: close the old window at T, open the new one at T)
 });
 
 describe('replacementConflictOf (Flow D contract 8)', () => {
-  it('maps a race on the new source to SOURCE_IN_USE, the code of the pre-check', () => {
-    expect(replacementConflictOf('23505', 'telemetry_source_assignments_telemetry_source_id_key')).toBe(
-      'SOURCE_IN_USE',
-    );
+  it('maps a race on the new source (a second active window) to SOURCE_IN_USE, the code of the pre-check', () => {
+    expect(replacementConflictOf('23505', 'ux_one_active_source')).toBe('SOURCE_IN_USE');
   });
 
-  it('maps a unique violation on any other constraint to nothing', () => {
+  it('maps a new window that overlaps an earlier window of its source to SOURCE_IN_USE (E-33)', () => {
+    expect(replacementConflictOf('23P01', 'ex_source_windows')).toBe('SOURCE_IN_USE');
+  });
+
+  it('maps a violation of any other constraint to nothing', () => {
     expect(replacementConflictOf('23505', 'inverter_assets_tenant_id_asset_id_key')).toBeUndefined();
     expect(replacementConflictOf('23505', 'ux_one_active_assignment')).toBeUndefined();
+    expect(replacementConflictOf('23P01', 'telemetry_source_assignments_asset_pk_tstzrange_excl')).toBeUndefined();
     expect(replacementConflictOf('23505', undefined)).toBeUndefined();
   });
 
-  it('maps another SQLSTATE on the source constraint to nothing', () => {
-    expect(replacementConflictOf('23503', 'telemetry_source_assignments_telemetry_source_id_key')).toBeUndefined();
-    expect(replacementConflictOf(undefined, 'telemetry_source_assignments_telemetry_source_id_key')).toBeUndefined();
+  it('maps another SQLSTATE on the source constraints to nothing', () => {
+    expect(replacementConflictOf('23503', 'ux_one_active_source')).toBeUndefined();
+    expect(replacementConflictOf('23P01', 'ux_one_active_source')).toBeUndefined();
+    expect(replacementConflictOf('23505', 'ex_source_windows')).toBeUndefined();
+    expect(replacementConflictOf(undefined, 'ux_one_active_source')).toBeUndefined();
+    expect(replacementConflictOf(undefined, 'ex_source_windows')).toBeUndefined();
   });
 
   it('maps a failure without SQLSTATE or constraint to nothing', () => {

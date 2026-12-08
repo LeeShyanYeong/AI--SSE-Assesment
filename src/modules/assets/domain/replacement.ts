@@ -8,7 +8,7 @@
  */
 import type { Instant } from '../../../platform/time/index.js';
 import type { AssignmentWindow } from './assignment.js';
-import { SOURCE_ID_UNIQUE_CONSTRAINT, UNIQUE_VIOLATION } from './registration.js';
+import { constraintConflictOf } from './registration.js';
 
 /** Why a replacement is refused; each is an error code of blueprint §8.3. */
 export type ReplacementRefusal = 'NOT_FOUND' | 'SOURCE_IN_USE' | 'REPLACEMENT_CONFLICT';
@@ -21,20 +21,23 @@ export type ReplacementDecision =
 export interface ReplacementTargetFacts {
   /** The asset exists in the caller's tenant. */
   readonly assetInTenant: boolean;
-  /** The new source ID was ever assigned, to any asset of any tenant (A-8), this one included. */
-  readonly newSourceEverAssigned: boolean;
+  /**
+   * The new source has an active assignment, on any asset of any tenant (A-8),
+   * this one included. A retired source is not in use (contract 9, ADR-003).
+   */
+  readonly newSourceInUse: boolean;
 }
 
 /**
  * Stage 1, in the order of the Flow D diagram: asset, then new source
- * (contract 7). A source that is in use, retired or already active is
- * `SOURCE_IN_USE` (E-19).
+ * (contract 7). A source that is active, on this asset or another, is
+ * `SOURCE_IN_USE` (E-19); a retired source is accepted (E-28).
  */
 export function decideReplacementTarget(facts: ReplacementTargetFacts): ReplacementDecision {
   if (!facts.assetInTenant) {
     return { ok: false, refusal: 'NOT_FOUND' };
   }
-  if (facts.newSourceEverAssigned) {
+  if (facts.newSourceInUse) {
     return { ok: false, refusal: 'SOURCE_IN_USE' };
   }
   return { ok: true };
@@ -89,14 +92,15 @@ export function replaceWindows(
 }
 
 /**
- * The 409 code of a unique violation a replacement lost to a concurrent
- * request claiming the same new source (Flow D contract 8): `SOURCE_IN_USE`,
- * the code of the pre-check. Any other failure maps to nothing and stays an
- * unexpected error that rolls back.
+ * The 409 code of a constraint violation on the new source (Flow D
+ * contract 8): `SOURCE_IN_USE`, the code of the pre-check. A concurrent
+ * request claimed the same source, or the new window would start inside an
+ * earlier window of that source (E-33). Any other failure maps to nothing and
+ * stays an unexpected error that rolls back.
  */
 export function replacementConflictOf(
   sqlState: string | undefined,
   constraint: string | undefined,
 ): 'SOURCE_IN_USE' | undefined {
-  return sqlState === UNIQUE_VIOLATION && constraint === SOURCE_ID_UNIQUE_CONSTRAINT ? 'SOURCE_IN_USE' : undefined;
+  return constraintConflictOf(sqlState, constraint) === 'SOURCE_IN_USE' ? 'SOURCE_IN_USE' : undefined;
 }

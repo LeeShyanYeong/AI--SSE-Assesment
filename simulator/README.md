@@ -43,7 +43,7 @@ Example with a flaky network: `node simulator/simulate.mjs --source S1 --source 
 Exit `0`: all readings accepted or duplicate. `1`: a reading was rejected or failed, or the app is unreachable or the token wrong (`400`/`401`/`403` stop at once). `2`: bad command line.
 
 - **`UNKNOWN_SOURCE`**: no inverter has this source. Register one first.
-- **`OUTSIDE_ASSIGNMENT_WINDOW`**: the source was replaced. Use the new source, for example `--source S4`.
+- **`OUTSIDE_ASSIGNMENT_WINDOW`**: the source is not assigned to an inverter at the time of the reading, because it was replaced. Use the new source, for example `--source S4`, or assign this source again.
 - **`FUTURE_MEASUREMENT`**: an acceptance run left the app's clock pinned. Restart `npm run start:local`.
 
 ## Tests
