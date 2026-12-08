@@ -84,12 +84,9 @@ describe('formatMeasuredAt', () => {
 });
 
 describe('createPlanner', () => {
-  const inverters = [
-    { assetId: 'A1', sourceId: 'S1' },
-    { assetId: 'A2', sourceId: 'S2' },
-  ];
+  const sources = ['S1', 'S2'];
   const settings = {
-    inverters,
+    sources,
     runId: 'r1',
     profile: 'flat',
     peakKw: 40,
@@ -100,12 +97,12 @@ describe('createPlanner', () => {
     lateRate: 0,
   };
 
-  it('plans one on-time reading per inverter per round with unique event IDs', () => {
+  it('plans one on-time reading per source per round with unique event IDs', () => {
     const planner = createPlanner({ ...settings, random: () => 0.5 });
     const first = planner.next(Date.parse('2026-01-15T10:08:00Z'));
-    assert.deepEqual(first.map((send) => [send.inverter.assetId, send.kind, send.body]), [
-      ['A1', 'on-time', { telemetrySourceId: 'S1', eventId: 'sim-r1-1', measuredAt: '2026-01-15T10:08:00.000Z', powerWatts: 40_000 }],
-      ['A2', 'on-time', { telemetrySourceId: 'S2', eventId: 'sim-r1-2', measuredAt: '2026-01-15T10:08:00.000Z', powerWatts: 40_000 }],
+    assert.deepEqual(first.map((send) => [send.sourceId, send.kind, send.body]), [
+      ['S1', 'on-time', { telemetrySourceId: 'S1', eventId: 'sim-r1-1', measuredAt: '2026-01-15T10:08:00.000Z', powerWatts: 40_000 }],
+      ['S2', 'on-time', { telemetrySourceId: 'S2', eventId: 'sim-r1-2', measuredAt: '2026-01-15T10:08:00.000Z', powerWatts: 40_000 }],
     ]);
     const second = planner.next(Date.parse('2026-01-15T10:08:10Z'));
     assert.deepEqual(second.map((send) => send.body.eventId), ['sim-r1-3', 'sim-r1-4']);
@@ -118,14 +115,14 @@ describe('createPlanner', () => {
   });
 
   it('resends a reading with the same event ID at the duplicate rate', () => {
-    const planner = createPlanner({ ...settings, inverters: [inverters[0]], duplicateRate: 0.5, random: () => 0.4 });
+    const planner = createPlanner({ ...settings, sources: [sources[0]], duplicateRate: 0.5, random: () => 0.4 });
     const sends = planner.next(NOON_UTC);
     assert.deepEqual(sends.map((send) => send.kind), ['on-time', 'duplicate']);
     assert.deepEqual(sends[1].body, sends[0].body);
   });
 
   it('holds a reading back and sends it after the next, newer one', () => {
-    const planner = createPlanner({ ...settings, inverters: [inverters[0]], lateRate: 0.5, random: () => 0.4 });
+    const planner = createPlanner({ ...settings, sources: [sources[0]], lateRate: 0.5, random: () => 0.4 });
     assert.deepEqual(planner.next(NOON_UTC), []);
     const sends = planner.next(NOON_UTC + 10_000);
     assert.deepEqual(sends.map((send) => [send.kind, send.body.eventId]), [
@@ -140,9 +137,9 @@ describe('createPlanner', () => {
     const planner = createPlanner({ ...settings, lateRate: 1, random: () => 0.4 });
     assert.deepEqual(planner.next(NOON_UTC), []);
     const flushed = planner.flush();
-    assert.deepEqual(flushed.map((send) => [send.inverter.assetId, send.kind, send.body.eventId]), [
-      ['A1', 'late', 'sim-r1-1'],
-      ['A2', 'late', 'sim-r1-2'],
+    assert.deepEqual(flushed.map((send) => [send.sourceId, send.kind, send.body.eventId]), [
+      ['S1', 'late', 'sim-r1-1'],
+      ['S2', 'late', 'sim-r1-2'],
     ]);
     assert.deepEqual(planner.flush(), []);
   });

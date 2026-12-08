@@ -4,37 +4,36 @@ import { parseArgs } from 'node:util';
 /** A bad command line. The CLI prints the message and the usage, then exits 2. */
 export class UsageError extends Error {}
 
-/** Field rule of blueprint §8.2 for assetId, plantId, telemetrySourceId and eventId. */
+/** Field rule of blueprint §8.2 for telemetrySourceId and eventId. */
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 const OFFSET = /^([+-])(\d{2}):(\d{2})$/;
 const PROFILES = ['solar', 'flat'];
 
 export const USAGE = `Telemetry simulator: posts synthetic inverter readings to a running app.
 
-Usage: node simulator/simulate.mjs [options]
+It plays the telemetry gateway only. It knows telemetry source IDs, never asset IDs,
+and it registers nothing: register an inverter with each source in the app first.
 
-Target and identities
+Usage: node simulator/simulate.mjs --source <sourceId> [options]
+
+Target
   --base-url <url>          App address (env APP_BASE_URL, default http://localhost:8080)
   --gateway-token <token>   Token used to post readings (env GATEWAY_TOKEN,
                             default telemetry-gateway-token)
-  --operator-token <token>  Token used to register inverters (env TENANT_A_TOKEN,
-                            default tenant-a-token)
-  --plant <plantId>         Plant to register inverters in (default P-A)
 
-Inverters
-  --inverter <asset:source> An inverter and its telemetry source, for example A1:S1.
-                            Repeat for more inverters (default SIM-INV-1:SIM-SRC-1).
-  --skip-register           Do not check or register the inverters; only post readings.
+Sources
+  --source <sourceId>       A telemetry source to send readings for, for example S1.
+                            Required. Repeat it for more sources.
 
 Schedule
-  --interval <seconds>      Time between rounds; one reading per inverter per round
+  --interval <seconds>      Time between rounds; one reading per source per round
                             (default 10)
   --rounds <n>              Stop after n rounds (default: run until Ctrl+C)
 
 Power model
   --profile <solar|flat>    solar follows a daylight curve from 06:00 to 18:00 at
                             --utc-offset; flat stays at the peak (default solar)
-  --peak-kw <kW>            Peak power per inverter (default 50)
+  --peak-kw <kW>            Peak power per source (default 50)
   --noise <fraction>        Random variation around the curve, 0 to 1 (default 0.05)
   --utc-offset <+hh:mm>     Local time of the plant for the solar curve; write a
                             negative one with =, as --utc-offset=-05:30
@@ -48,18 +47,16 @@ Network faults (IoT networks are inconsistent, blueprint K-2)
   --seed <integer>          Seed for the random numbers, for repeatable runs
 
 Other
-  --reset                   POST /_test/reset first: DELETES ALL DATA in the app and
-                            releases its clock (test profile only)
   --dry-run                 Print the readings without sending anything
   --help                    Show this help
 
 Exit code: 0 when every reading was accepted or reported as a duplicate, 1 when a
-reading was rejected or failed or the app could not be used, 2 for a bad command line.`;
+reading was rejected or failed or the app could not be reached, 2 for a bad command line.`;
 
 /**
  * Parses the command line. `env` supplies the defaults that blueprint §9.3 names
- * (APP_BASE_URL, GATEWAY_TOKEN, TENANT_A_TOKEN). `localOffsetMinutes` is this
- * machine's UTC offset, the default for --utc-offset.
+ * (APP_BASE_URL, GATEWAY_TOKEN). `localOffsetMinutes` is this machine's UTC
+ * offset, the default for --utc-offset.
  */
 export function parseOptions(argv, env = {}, localOffsetMinutes = 0) {
   let values;
@@ -71,10 +68,7 @@ export function parseOptions(argv, env = {}, localOffsetMinutes = 0) {
       options: {
         'base-url': { type: 'string' },
         'gateway-token': { type: 'string' },
-        'operator-token': { type: 'string' },
-        plant: { type: 'string' },
-        inverter: { type: 'string', multiple: true },
-        'skip-register': { type: 'boolean' },
+        source: { type: 'string', multiple: true },
         interval: { type: 'string' },
         rounds: { type: 'string' },
         profile: { type: 'string' },
@@ -85,7 +79,6 @@ export function parseOptions(argv, env = {}, localOffsetMinutes = 0) {
         'duplicate-rate': { type: 'string' },
         'late-rate': { type: 'string' },
         seed: { type: 'string' },
-        reset: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
         help: { type: 'boolean' },
       },
@@ -94,19 +87,20 @@ export function parseOptions(argv, env = {}, localOffsetMinutes = 0) {
     throw new UsageError(error instanceof Error ? error.message : String(error));
   }
 
+  if (values.help === true) {
+    return { help: true };
+  }
+
   const profile = values.profile ?? 'solar';
   if (!PROFILES.includes(profile)) {
     throw new UsageError(`--profile must be one of ${PROFILES.join(', ')}, not "${profile}".`);
   }
 
   return {
-    help: values.help === true,
+    help: false,
     baseUrl: parseBaseUrl(values['base-url'] ?? env.APP_BASE_URL ?? 'http://localhost:8080'),
     gatewayToken: nonEmpty('--gateway-token', values['gateway-token'] ?? env.GATEWAY_TOKEN ?? 'telemetry-gateway-token'),
-    operatorToken: nonEmpty('--operator-token', values['operator-token'] ?? env.TENANT_A_TOKEN ?? 'tenant-a-token'),
-    plantId: parseId('--plant', values.plant ?? 'P-A'),
-    inverters: parseInverters(values.inverter ?? ['SIM-INV-1:SIM-SRC-1']),
-    register: values['skip-register'] !== true,
+    sources: parseSources(values.source ?? []),
     intervalMs: Math.round(parseNumber('--interval', values.interval ?? '10', { min: 0.01, max: 86_400 }) * 1000),
     rounds: values.rounds === undefined ? null : parseNumber('--rounds', values.rounds, { min: 1, max: 1e9, integer: true }),
     profile,
@@ -117,7 +111,6 @@ export function parseOptions(argv, env = {}, localOffsetMinutes = 0) {
     duplicateRate: parseNumber('--duplicate-rate', values['duplicate-rate'] ?? '0', { min: 0, max: 1 }),
     lateRate: parseNumber('--late-rate', values['late-rate'] ?? '0', { min: 0, max: 1 }),
     seed: values.seed === undefined ? null : parseNumber('--seed', values.seed, { min: 0, max: 2 ** 32 - 1, integer: true }),
-    reset: values.reset === true,
     dryRun: values['dry-run'] === true,
   };
 }
@@ -142,31 +135,21 @@ function nonEmpty(name, text) {
   return text;
 }
 
-function parseId(name, text) {
-  if (!ID.test(text)) {
-    throw new UsageError(`${name} must be 1 to 64 characters from A-Z a-z 0-9 . _ - : "${text}".`);
+function parseSources(list) {
+  if (list.length === 0) {
+    throw new UsageError('Name at least one telemetry source with --source, for example --source S1.');
   }
-  return text;
-}
-
-function parseInverters(list) {
-  const inverters = list.map((text) => {
-    const parts = text.split(':');
-    if (parts.length !== 2) {
-      throw new UsageError(`--inverter must be <assetId>:<telemetrySourceId>, for example A1:S1: "${text}".`);
+  const seen = new Set();
+  for (const sourceId of list) {
+    if (!ID.test(sourceId)) {
+      throw new UsageError(`--source must be 1 to 64 characters from A-Z a-z 0-9 . _ - : "${sourceId}".`);
     }
-    return { assetId: parseId('--inverter asset', parts[0]), sourceId: parseId('--inverter source', parts[1]) };
-  });
-  for (const key of ['assetId', 'sourceId']) {
-    const seen = new Set();
-    for (const inverter of inverters) {
-      if (seen.has(inverter[key])) {
-        throw new UsageError(`--inverter names ${key === 'assetId' ? 'asset' : 'source'} "${inverter[key]}" twice.`);
-      }
-      seen.add(inverter[key]);
+    if (seen.has(sourceId)) {
+      throw new UsageError(`--source names "${sourceId}" twice.`);
     }
+    seen.add(sourceId);
   }
-  return inverters;
+  return list;
 }
 
 function parseNumber(name, text, { min, max, integer = false }) {

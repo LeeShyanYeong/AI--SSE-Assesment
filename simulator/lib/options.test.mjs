@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { UsageError, parseOffset, parseOptions } from './options.mjs';
 
+const S1 = ['--source', 'S1'];
+
 describe('parseOptions', () => {
   it('uses the local-mode defaults of blueprint §9.3', () => {
-    const options = parseOptions([], {}, 480);
+    const options = parseOptions(S1, {}, 480);
     assert.equal(options.baseUrl, 'http://localhost:8080');
     assert.equal(options.gatewayToken, 'telemetry-gateway-token');
-    assert.equal(options.operatorToken, 'tenant-a-token');
-    assert.equal(options.plantId, 'P-A');
-    assert.deepEqual(options.inverters, [{ assetId: 'SIM-INV-1', sourceId: 'SIM-SRC-1' }]);
-    assert.equal(options.register, true);
+    assert.deepEqual(options.sources, ['S1']);
     assert.equal(options.intervalMs, 10_000);
     assert.equal(options.rounds, null);
     assert.equal(options.profile, 'solar');
@@ -21,29 +20,38 @@ describe('parseOptions', () => {
     assert.equal(options.duplicateRate, 0);
     assert.equal(options.lateRate, 0);
     assert.equal(options.seed, null);
-    assert.equal(options.reset, false);
     assert.equal(options.dryRun, false);
     assert.equal(options.help, false);
   });
 
+  it('knows no asset, plant or operator: it only sends readings', () => {
+    for (const flag of ['--inverter', '--plant', '--operator-token', '--skip-register', '--reset']) {
+      assert.throws(() => parseOptions([...S1, flag, 'x']), UsageError, flag);
+    }
+    assert.deepEqual(
+      Object.keys(parseOptions(S1)).filter((key) => /asset|plant|operator|regist|reset/i.test(key)),
+      [],
+    );
+  });
+
+  it('needs at least one source', () => {
+    assert.throws(() => parseOptions([]), /--source/);
+  });
+
   it('takes the target and tokens from the environment, and flags over the environment', () => {
-    const env = { APP_BASE_URL: 'http://app:8080/', GATEWAY_TOKEN: 'gw', TENANT_A_TOKEN: 'op' };
-    const fromEnv = parseOptions([], env);
+    const env = { APP_BASE_URL: 'http://app:8080/', GATEWAY_TOKEN: 'gw' };
+    const fromEnv = parseOptions(S1, env);
     assert.equal(fromEnv.baseUrl, 'http://app:8080');
     assert.equal(fromEnv.gatewayToken, 'gw');
-    assert.equal(fromEnv.operatorToken, 'op');
-    const fromFlags = parseOptions(['--base-url', 'http://x:1', '--gateway-token', 'g2', '--operator-token', 'tenant-b-token'], env);
+    const fromFlags = parseOptions([...S1, '--base-url', 'http://x:1', '--gateway-token', 'g2'], env);
     assert.equal(fromFlags.baseUrl, 'http://x:1');
     assert.equal(fromFlags.gatewayToken, 'g2');
-    assert.equal(fromFlags.operatorToken, 'tenant-b-token');
   });
 
   it('reads every option', () => {
     const options = parseOptions([
-      '--plant', 'P-B',
-      '--inverter', 'A1:S1',
-      '--inverter', 'A2:S2',
-      '--skip-register',
+      '--source', 'S1',
+      '--source', 'S2',
       '--interval', '0.5',
       '--rounds', '3',
       '--profile', 'flat',
@@ -54,15 +62,9 @@ describe('parseOptions', () => {
       '--duplicate-rate', '0.2',
       '--late-rate', '1',
       '--seed', '42',
-      '--reset',
       '--dry-run',
     ]);
-    assert.equal(options.plantId, 'P-B');
-    assert.deepEqual(options.inverters, [
-      { assetId: 'A1', sourceId: 'S1' },
-      { assetId: 'A2', sourceId: 'S2' },
-    ]);
-    assert.equal(options.register, false);
+    assert.deepEqual(options.sources, ['S1', 'S2']);
     assert.equal(options.intervalMs, 500);
     assert.equal(options.rounds, 3);
     assert.equal(options.profile, 'flat');
@@ -73,11 +75,10 @@ describe('parseOptions', () => {
     assert.equal(options.duplicateRate, 0.2);
     assert.equal(options.lateRate, 1);
     assert.equal(options.seed, 42);
-    assert.equal(options.reset, true);
     assert.equal(options.dryRun, true);
   });
 
-  it('accepts --help', () => {
+  it('accepts --help, even without a source', () => {
     assert.equal(parseOptions(['--help']).help, true);
   });
 
@@ -88,13 +89,11 @@ describe('parseOptions', () => {
     [['--base-url', 'not a url']],
     [['--base-url', 'ftp://host']],
     [['--gateway-token', '']],
-    [['--plant', 'bad plant']],
-    [['--plant', 'x'.repeat(65)]],
-    [['--inverter', 'A1']],
-    [['--inverter', 'A1:S1:X']],
-    [['--inverter', 'A 1:S1']],
-    [['--inverter', 'A1:S1', '--inverter', 'A1:S2']],
-    [['--inverter', 'A1:S1', '--inverter', 'A2:S1']],
+    [['--source', 'S 1']],
+    [['--source', 'A1:S1']],
+    [['--source', '']],
+    [['--source', 'x'.repeat(65)]],
+    [['--source', 'S1', '--source', 'S1']],
     [['--interval', '0']],
     [['--interval', '']],
     [['--interval', 'ten']],
@@ -108,8 +107,9 @@ describe('parseOptions', () => {
     [['--utc-offset', '+0800']],
   ];
   for (const [argv] of bad) {
-    it(`refuses ${argv.join(' ')}`, () => {
-      assert.throws(() => parseOptions(argv), UsageError);
+    const full = argv.includes('--source') ? argv : [...S1, ...argv];
+    it(`refuses ${full.join(' ')}`, () => {
+      assert.throws(() => parseOptions(full), UsageError);
     });
   }
 });

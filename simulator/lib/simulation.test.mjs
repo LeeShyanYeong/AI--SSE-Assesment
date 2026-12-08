@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseOptions } from './options.mjs';
-import { FatalError, runSimulation } from './simulation.mjs';
+import { runSimulation } from './simulation.mjs';
 
 const START = Date.parse('2026-01-15T12:00:00Z');
 
@@ -48,36 +48,35 @@ function deps(fetch, overrides = {}) {
   };
 }
 
+/** Options with source S1, plus `args`. */
+const withS1 = (...args) => parseOptions(['--source', 'S1', ...args]);
+
 const accept = (call) => [201, { result: 'ACCEPTED', telemetrySourceId: call.body.telemetrySourceId, eventId: call.body.eventId }];
 const healthy = () => [200, { status: 'UP' }];
 
 describe('runSimulation', () => {
-  it('registers a missing inverter, then sends one reading per round at the interval', async () => {
+  it('sends one reading per source per round at the interval, as the gateway only', async () => {
     const app = fakeApp({
       'GET /health': healthy,
-      'GET /inverters/A1': () => [404, { code: 'NOT_FOUND', message: 'no asset' }],
-      'POST /plants/P-A/inverters': () => [201, { assetId: 'A1' }],
       'POST /telemetry/readings': accept,
     });
     const run = deps(app.fetch);
-    const options = parseOptions(['--inverter', 'A1:S1', '--rounds', '3', '--interval', '10', '--profile', 'flat', '--noise', '0', '--seed', '1']);
+    const options = withS1('--rounds', '3', '--interval', '10', '--profile', 'flat', '--noise', '0', '--seed', '1');
 
     const summary = await runSimulation(options, run.deps);
 
     assert.deepEqual(summary, { sent: 3, accepted: 3, duplicate: 0, rejected: {}, failed: 0, problems: 0 });
     assert.deepEqual(app.calls.map((call) => `${call.method} ${call.path}`), [
       'GET /health',
-      'GET /inverters/A1',
-      'POST /plants/P-A/inverters',
       'POST /telemetry/readings',
       'POST /telemetry/readings',
       'POST /telemetry/readings',
     ]);
-    assert.deepEqual(app.calls[2].body, { assetId: 'A1', telemetrySourceId: 'S1' });
-    assert.equal(app.calls[1].authorization, 'Bearer tenant-a-token');
-    const readings = app.calls.slice(3);
+    assert.equal(app.calls[0].authorization, undefined);
+    const readings = app.calls.slice(1);
     for (const call of readings) {
       assert.equal(call.authorization, 'Bearer telemetry-gateway-token');
+      assert.deepEqual(Object.keys(call.body).sort(), ['eventId', 'measuredAt', 'powerWatts', 'telemetrySourceId']);
       assert.equal(call.body.telemetrySourceId, 'S1');
       assert.equal(call.body.powerWatts, 50_000);
     }
@@ -87,63 +86,46 @@ describe('runSimulation', () => {
       '2026-01-15T12:00:20.000Z',
     ]);
     assert.equal(new Set(readings.map((call) => call.body.eventId)).size, 3);
+    assert.match(run.lines[1], /^S1 sim-\S+ at 2026-01-15T12:00:00\.000Z: 50\.000 kW {2}-> 201 ACCEPTED$/);
     assert.match(run.lines.at(-1), /^Done: 3 sent, 3 accepted, 0 duplicate, 0 rejected, 0 failed\.$/);
   });
 
-  it('keeps an inverter that already exists with the same source', async () => {
+  it('sends readings for every source in each round', async () => {
+    const app = fakeApp({ 'GET /health': healthy, 'POST /telemetry/readings': accept });
+    await runSimulation(parseOptions(['--source', 'S1', '--source', 'S2', '--rounds', '2']), deps(app.fetch).deps);
+    const sources = app.calls.filter((call) => call.path === '/telemetry/readings').map((call) => call.body.telemetrySourceId);
+    assert.deepEqual(sources, ['S1', 'S2', 'S1', 'S2']);
+  });
+
+  it('reports an unregistered source as rejected with a hint, without registering it', async () => {
     const app = fakeApp({
       'GET /health': healthy,
-      'GET /inverters/A1': () => [200, { assetId: 'A1', telemetrySourceId: 'S1' }],
-      'POST /telemetry/readings': accept,
+      'POST /telemetry/readings': () => [422, { code: 'UNKNOWN_SOURCE', message: 'unknown source' }],
     });
     const run = deps(app.fetch);
-    await runSimulation(parseOptions(['--inverter', 'A1:S1', '--rounds', '1']), run.deps);
-    assert.ok(!app.calls.some((call) => call.path === '/plants/P-A/inverters'));
-    assert.ok(run.lines.some((line) => line.includes('already registered')));
-  });
-
-  it('stops when the inverter exists with another source', async () => {
-    const app = fakeApp({
-      'GET /health': healthy,
-      'GET /inverters/A1': () => [200, { assetId: 'A1', telemetrySourceId: 'S4' }],
-    });
-    await assert.rejects(runSimulation(parseOptions(['--inverter', 'A1:S1', '--rounds', '1']), deps(app.fetch).deps), (error) => {
-      assert.ok(error instanceof FatalError);
-      assert.match(error.message, /active source is S4/);
-      return true;
-    });
-  });
-
-  it('explains a registration refused with SOURCE_IN_USE or an unknown plant', async () => {
-    for (const [code, pattern] of [
-      ['SOURCE_IN_USE', /another source ID/],
-      ['NOT_FOUND', /plant P-A is not in the tenant/],
-    ]) {
-      const app = fakeApp({
-        'GET /health': healthy,
-        'GET /inverters/A1': () => [404, { code: 'NOT_FOUND', message: '' }],
-        'POST /plants/P-A/inverters': () => [code === 'NOT_FOUND' ? 404 : 409, { code, message: '' }],
-      });
-      await assert.rejects(runSimulation(parseOptions(['--inverter', 'A1:S1', '--rounds', '1']), deps(app.fetch).deps), pattern);
-    }
+    const summary = await runSimulation(withS1('--rounds', '2'), run.deps);
+    assert.deepEqual(summary.rejected, { UNKNOWN_SOURCE: 2 });
+    assert.equal(summary.problems, 2);
+    assert.ok(run.lines.some((line) => line.includes('hint:') && line.includes('Register one')));
+    assert.deepEqual([...new Set(app.calls.map((call) => call.path))], ['/health', '/telemetry/readings']);
   });
 
   it('stops when the app is not running or not ready', async () => {
     const down = async () => {
       throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') });
     };
-    await assert.rejects(runSimulation(parseOptions(['--rounds', '1']), deps(down).deps), /ECONNREFUSED.*npm run start:local/);
+    await assert.rejects(runSimulation(withS1('--rounds', '1'), deps(down).deps), /ECONNREFUSED.*npm run start:local/);
     const refused = async () => {
       const cause = Object.assign(new AggregateError([], ''), { code: 'ECONNREFUSED' });
       throw new TypeError('fetch failed', { cause });
     };
-    await assert.rejects(runSimulation(parseOptions(['--rounds', '1']), deps(refused).deps), /8080: ECONNREFUSED\. Start it/);
+    await assert.rejects(runSimulation(withS1('--rounds', '1'), deps(refused).deps), /8080: ECONNREFUSED\. Start it/);
     const noCause = async () => {
       throw new TypeError('fetch failed');
     };
-    await assert.rejects(runSimulation(parseOptions(['--rounds', '1']), deps(noCause).deps), /8080: fetch failed\. Start it/);
+    await assert.rejects(runSimulation(withS1('--rounds', '1'), deps(noCause).deps), /8080: fetch failed\. Start it/);
     const starting = fakeApp({ 'GET /health': () => [503, { code: 'UNAVAILABLE', message: 'migrating' }] });
-    await assert.rejects(runSimulation(parseOptions(['--rounds', '1']), deps(starting.fetch).deps), /answered 503/);
+    await assert.rejects(runSimulation(withS1('--rounds', '1'), deps(starting.fetch).deps), /answered 503/);
   });
 
   it('stops at once on a wrong token instead of repeating the request', async () => {
@@ -152,7 +134,7 @@ describe('runSimulation', () => {
       'POST /telemetry/readings': () => [401, { code: 'UNAUTHENTICATED', message: 'unknown token' }],
     });
     await assert.rejects(
-      runSimulation(parseOptions(['--skip-register', '--rounds', '5', '--gateway-token', 'wrong']), deps(app.fetch).deps),
+      runSimulation(withS1('--rounds', '5', '--gateway-token', 'wrong'), deps(app.fetch).deps),
       /answered 401: UNAUTHENTICATED/,
     );
     assert.equal(app.calls.filter((call) => call.path === '/telemetry/readings').length, 1);
@@ -171,9 +153,9 @@ describe('runSimulation', () => {
       'POST /telemetry/readings': () => statuses[next++],
     });
     const run = deps(app.fetch);
-    const summary = await runSimulation(parseOptions(['--skip-register', '--rounds', '4']), run.deps);
+    const summary = await runSimulation(withS1('--rounds', '4'), run.deps);
     assert.deepEqual(summary, { sent: 4, accepted: 1, duplicate: 1, rejected: { FUTURE_MEASUREMENT: 1 }, failed: 1, problems: 2 });
-    assert.ok(run.lines.some((line) => line.includes('hint:') && line.includes('--reset')));
+    assert.ok(run.lines.some((line) => line.includes('hint:') && line.includes('restart the app')));
     assert.match(run.lines.at(-1), /rejected: 1 FUTURE_MEASUREMENT, 1 failed\.$/);
   });
 
@@ -186,7 +168,7 @@ describe('runSimulation', () => {
       }
       return new Response(JSON.stringify({ result: 'ACCEPTED' }), { status: init.method === 'GET' ? 200 : 201 });
     };
-    const summary = await runSimulation(parseOptions(['--skip-register', '--rounds', '2']), deps(fetch).deps);
+    const summary = await runSimulation(withS1('--rounds', '2'), deps(fetch).deps);
     assert.equal(summary.failed, 1);
     assert.equal(summary.accepted, 1);
   });
@@ -199,7 +181,7 @@ describe('runSimulation', () => {
         return seen ? [200, { result: 'DUPLICATE' }] : accept(call);
       },
     });
-    const options = parseOptions(['--skip-register', '--rounds', '20', '--duplicate-rate', '0.3', '--late-rate', '0.3', '--seed', '3']);
+    const options = withS1('--rounds', '20', '--duplicate-rate', '0.3', '--late-rate', '0.3', '--seed', '3');
     const summary = await runSimulation(options, deps(app.fetch).deps);
     const readings = app.calls.filter((call) => call.path === '/telemetry/readings').map((call) => call.body);
     const eventIds = new Set(readings.map((body) => body.eventId));
@@ -211,22 +193,10 @@ describe('runSimulation', () => {
     assert.ok(outOfOrder, 'the seed produces at least one late reading');
   });
 
-  it('resets the app first when asked, and refuses outside the test profile', async () => {
-    const app = fakeApp({ 'GET /health': healthy, 'POST /_test/reset': () => [204, undefined], 'POST /telemetry/readings': accept });
-    await runSimulation(parseOptions(['--skip-register', '--reset', '--rounds', '1']), deps(app.fetch).deps);
-    assert.deepEqual(app.calls.slice(0, 2).map((call) => call.path), ['/health', '/_test/reset']);
-
-    const production = fakeApp({ 'GET /health': healthy });
-    await assert.rejects(
-      runSimulation(parseOptions(['--skip-register', '--reset', '--rounds', '1']), deps(production.fetch).deps),
-      /does not run the test profile/,
-    );
-  });
-
   it('sends nothing on a dry run', async () => {
     const app = fakeApp({});
     const run = deps(app.fetch);
-    const summary = await runSimulation(parseOptions(['--dry-run', '--rounds', '2', '--inverter', 'A1:S1', '--inverter', 'A2:S2']), run.deps);
+    const summary = await runSimulation(parseOptions(['--dry-run', '--rounds', '2', '--source', 'S1', '--source', 'S2']), run.deps);
     assert.equal(app.calls.length, 0);
     assert.equal(summary.sent, 4);
     assert.equal(run.lines.filter((line) => line.endsWith('(dry run)')).length, 4);
@@ -242,7 +212,7 @@ describe('runSimulation', () => {
         signal.throwIfAborted();
       },
     });
-    const summary = await runSimulation(parseOptions(['--skip-register', '--late-rate', '1']), run.deps);
+    const summary = await runSimulation(withS1('--late-rate', '1'), run.deps);
     assert.equal(summary.sent, 1, 'the held reading of round 1 is sent before stopping');
     assert.match(run.lines.at(-2), /\[late\]/);
   });

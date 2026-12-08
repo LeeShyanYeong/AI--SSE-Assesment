@@ -64,16 +64,16 @@ function pad(value) {
  * Plans the readings of each round. A reading may be held back and sent one
  * round later, after the newer reading of the same source (late-rate), and a
  * reading sent on time may be sent twice with the same eventId (duplicate-rate).
- * Each send is { inverter, kind: 'on-time' | 'late' | 'duplicate', body }.
+ * Each send is { sourceId, kind: 'on-time' | 'late' | 'duplicate', body }.
  */
-export function createPlanner({ inverters, runId, profile, peakKw, noise, utcOffsetMinutes, writeOffset, duplicateRate, lateRate, random }) {
+export function createPlanner({ sources, runId, profile, peakKw, noise, utcOffsetMinutes, writeOffset, duplicateRate, lateRate, random }) {
   let sequence = 0;
   const held = new Map();
 
-  function reading(inverter, epochMs) {
+  function reading(sourceId, epochMs) {
     sequence += 1;
     return {
-      telemetrySourceId: inverter.sourceId,
+      telemetrySourceId: sourceId,
       eventId: `sim-${runId}-${sequence}`,
       measuredAt: formatMeasuredAt(epochMs, writeOffset ? utcOffsetMinutes : null),
       powerWatts: powerWatts({ epochMs, profile, peakKw, noise, offsetMinutes: utcOffsetMinutes, random }),
@@ -84,29 +84,29 @@ export function createPlanner({ inverters, runId, profile, peakKw, noise, utcOff
     /** The sends of one round taken at `epochMs`, in the order to send them. */
     next(epochMs) {
       const sends = [];
-      for (const inverter of inverters) {
-        const body = reading(inverter, epochMs);
-        const late = held.get(inverter.sourceId);
+      for (const sourceId of sources) {
+        const body = reading(sourceId, epochMs);
+        const late = held.get(sourceId);
         if (late === undefined && random() < lateRate) {
-          held.set(inverter.sourceId, body);
+          held.set(sourceId, body);
           continue;
         }
-        sends.push({ inverter, kind: 'on-time', body });
+        sends.push({ sourceId, kind: 'on-time', body });
         if (late !== undefined) {
-          held.delete(inverter.sourceId);
-          sends.push({ inverter, kind: 'late', body: late });
+          held.delete(sourceId);
+          sends.push({ sourceId, kind: 'late', body: late });
         }
         if (random() < duplicateRate) {
-          sends.push({ inverter, kind: 'duplicate', body });
+          sends.push({ sourceId, kind: 'duplicate', body });
         }
       }
       return sends;
     },
     /** Readings still held back, to send before stopping. */
     flush() {
-      const sends = inverters
-        .filter((inverter) => held.has(inverter.sourceId))
-        .map((inverter) => ({ inverter, kind: 'late', body: held.get(inverter.sourceId) }));
+      const sends = sources
+        .filter((sourceId) => held.has(sourceId))
+        .map((sourceId) => ({ sourceId, kind: 'late', body: held.get(sourceId) }));
       held.clear();
       return sends;
     },

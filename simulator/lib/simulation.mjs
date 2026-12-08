@@ -1,6 +1,7 @@
-// The simulation run: checks the app, registers the inverters, then posts one
-// reading per inverter per round over HTTP. Time, sleeping, HTTP and output are
-// passed in, so a test can drive a whole run without a network or a real clock.
+// The simulation run: checks that the app is up, then posts one reading per
+// telemetry source per round over HTTP, as the telemetry gateway. It registers
+// nothing and never calls an operator endpoint. Time, sleeping, HTTP and output
+// are passed in, so a test can drive a whole run without a network or a real clock.
 import { createPlanner, createRandom } from './readings.mjs';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -26,7 +27,7 @@ export async function runSimulation(options, deps) {
 
   const rounds = options.rounds === null ? 'until stopped' : `${options.rounds} round(s)`;
   log(
-    `Simulating ${options.inverters.length} inverter(s) against ${options.baseUrl}: ` +
+    `Simulating source(s) ${options.sources.join(', ')} against ${options.baseUrl}: ` +
       `one reading each every ${options.intervalMs / 1000} s, ${rounds}, ${options.profile} profile, peak ${options.peakKw} kW.`,
   );
 
@@ -34,15 +35,6 @@ export async function runSimulation(options, deps) {
     log('Dry run: nothing is sent.');
   } else {
     await checkHealth(http);
-    if (options.reset) {
-      await reset(http);
-      log('Reset the app: data deleted, clock released.');
-    }
-    if (options.register) {
-      for (const inverter of options.inverters) {
-        log(await ensureInverter(http, options, inverter));
-      }
-    }
   }
 
   const deliver = async (send) => {
@@ -142,49 +134,6 @@ async function checkHealth(http) {
   }
 }
 
-async function reset(http) {
-  const response = await http.request('POST', '/_test/reset');
-  if (response.status === 404) {
-    throw new FatalError('POST /_test/reset answered 404: the app does not run the test profile (APP_PROFILE=test).');
-  }
-  if (response.status >= 300) {
-    throw new FatalError(`POST /_test/reset answered ${response.status}: ${response.text}`);
-  }
-}
-
-/** Registers the inverter unless it exists with the same source. Returns the line to log. */
-async function ensureInverter(http, options, { assetId, sourceId }) {
-  const token = options.operatorToken;
-  const asset = encodeURIComponent(assetId);
-  const found = await http.request('GET', `/inverters/${asset}`, { token });
-  if (found.status === 200) {
-    if (found.body?.telemetrySourceId !== sourceId) {
-      throw new FatalError(
-        `Inverter ${assetId} exists but its active source is ${found.body?.telemetrySourceId}, not ${sourceId}. ` +
-          `Use --inverter ${assetId}:${found.body?.telemetrySourceId}, or another asset ID.`,
-      );
-    }
-    return `Inverter ${assetId} is already registered with source ${sourceId}.`;
-  }
-  if (found.status !== 404) {
-    throw new FatalError(`GET /inverters/${assetId} answered ${found.status}: ${explain(found)}`);
-  }
-  const created = await http.request('POST', `/plants/${encodeURIComponent(options.plantId)}/inverters`, {
-    token,
-    body: { assetId, telemetrySourceId: sourceId },
-  });
-  if (created.status === 201) {
-    return `Registered inverter ${assetId} with source ${sourceId} in plant ${options.plantId}.`;
-  }
-  const hints = {
-    NOT_FOUND: `plant ${options.plantId} is not in the tenant of the operator token.`,
-    SOURCE_IN_USE: `source ${sourceId} is or was assigned to another inverter; pick another source ID.`,
-  };
-  throw new FatalError(
-    `Registering ${assetId}:${sourceId} answered ${created.status}: ${hints[created.body?.code] ?? explain(created)}`,
-  );
-}
-
 function recordOutcome(summary, send, response, line, log) {
   const code = response.body?.result ?? response.body?.code ?? '';
   log(`${line}  -> ${response.status} ${code}`.trimEnd());
@@ -207,10 +156,11 @@ function recordOutcome(summary, send, response, line, log) {
 }
 
 const REJECTION_HINTS = {
-  UNKNOWN_SOURCE: 'the source was never assigned. Register the inverter (leave out --skip-register).',
-  OUTSIDE_ASSIGNMENT_WINDOW: 'the source was replaced before this measurement time.',
+  UNKNOWN_SOURCE:
+    'no inverter has this source. Register one with it in the app first (web UI or POST /plants/{plantId}/inverters).',
+  OUTSIDE_ASSIGNMENT_WINDOW: 'the source was replaced before this measurement time. Send readings for the active source.',
   FUTURE_MEASUREMENT:
-    "the app's clock is behind this machine's. If an acceptance run left it pinned, run again with --reset (deletes all data).",
+    "the app's clock is behind this machine's. If an acceptance run left it pinned, restart the app.",
 };
 
 function explain(response) {
@@ -220,10 +170,10 @@ function explain(response) {
   return response.text === '' ? '(empty body)' : response.text;
 }
 
-function describeSend({ inverter, kind, body }) {
+function describeSend({ kind, body }) {
   const kw = (body.powerWatts / 1000).toFixed(3);
   const tag = kind === 'on-time' ? '' : ` [${kind}]`;
-  return `${inverter.assetId}/${body.telemetrySourceId} ${body.eventId} at ${body.measuredAt}: ${kw} kW${tag}`;
+  return `${body.telemetrySourceId} ${body.eventId} at ${body.measuredAt}: ${kw} kW${tag}`;
 }
 
 function formatSummary(summary) {
