@@ -7,8 +7,8 @@
 **How to use it.**
 
 - Every section ends with an *Implementation contract*. Each **MUST** is an acceptance criterion.
-- The requirements are BDD scenarios in [acceptance/](../acceptance/README.md). They are written to be automated with Cucumber in the build phase and become the definition of done then.
-- **Status: architecture phase.** Nothing is implemented; this document is under review.
+- The requirements are BDD scenarios in [acceptance/](../acceptance/README.md). They are automated with Cucumber and are the definition of done.
+- **Status: built.** The app implements this design: milestones M0 to M7 of [docs/agents/bdd-workflow.md](../docs/agents/bdd-workflow.md) are done, and the status section of [README.md](../README.md) has the latest gate figures. A change to a decision here goes through an ADR, as [AGENTS.md](../AGENTS.md) describes.
 - Anything this document does not decide is an open question to raise, not a gap to fill by guessing.
 - Where this blueprint and the spec disagree, the spec wins and the blueprint is corrected.
 
@@ -19,7 +19,8 @@
 | `architecture/architecture-blueprint.md` | agents, engineers | This document: the source of truth for design. |
 | `architecture/adr/ADR-0nn-*.md` | agents, engineers | One decision per file. |
 | `acceptance/features/**/*.feature` | agents, engineers | Requirements as BDD scenarios, ready to automate. |
-| `AGENTS.md` | agents | How to build it: working order, rules, and the quality gate. |
+| `AGENTS.md` | agents | The rules that always apply, and which document to read for each task. |
+| `docs/agents/*.md` | agents | How to change it: invariants, layout, BDD workflow, run modes, the quality gate, the hand-off report. |
 | `architecture/index.html` | humans only | Diagram-heavy view of this document. Agents skip it. |
 | `architecture/mermaid-theme.css` | humans only | Look of the Mermaid diagrams in the VS Code preview. Agents skip it. |
 
@@ -41,17 +42,17 @@
 
 ## 1. Requirements as executable BDD
 
-Requirements are Gherkin scenarios in [acceptance/features](../acceptance/features), with minimal wording and the fixture's own table shapes. Their step vocabulary is listed in [acceptance/README.md](../acceptance/README.md). In the build phase they will run as below: step definitions call the app over HTTP only, so the same spec verifies any implementation stack.
+Requirements are Gherkin scenarios in [acceptance/features](../acceptance/features), with minimal wording and the fixture's own table shapes. Their step vocabulary is listed in [acceptance/README.md](../acceptance/README.md). They run as below: step definitions call the app over HTTP only, so the same spec verifies any implementation stack.
 
 ```mermaid
 flowchart LR
-    F("<b>Feature files</b><br/>Gherkin, tables"):::step --> S("<b>Step definitions</b><br/>build phase, HTTP only"):::step
+    F("<b>Feature files</b><br/>Gherkin, tables"):::step --> S("<b>Step definitions</b><br/>HTTP only"):::step
     S --> API("<b>Running app</b><br/>test profile"):::module
     S -. "PUT /_test/clock<br/>POST /_test/reset<br/>POST /_test/faults" .-> API
     API --> DB[("<b>PostgreSQL</b>")]:::store
 ```
 
-*The spec will own the clock through a test-only endpoint, so the fixture replays at exact times.*
+*The spec owns the clock through a test-only endpoint, so the fixture replays at exact times.*
 
 ### 1.1 Functional requirements
 
@@ -76,12 +77,12 @@ flowchart LR
 | NFR-4 | Operability | One error shape `{code, message}`. Every response has `X-Request-Id`. Logs are structured and include request ID and tenant. Every rejected reading is logged with its source, event ID and error code. | `nfr/operability.feature` (error shape, request ID); unit tests (log content) |
 | NFR-5 | Performance (small scale) | Single local instance, sequential calls: p95 ingest ≤ 200 ms, latest ≤ 100 ms, history of 200 readings ≤ 200 ms. | `nfr/performance.feature` |
 | NFR-6 | Testability | All time comes from an injectable clock; the test profile exposes clock, reset and fault endpoints. | ADR-007; every feature |
-| NFR-7 | Deployability | From a clean checkout, with one prerequisite (Docker with Compose v2, or Node.js 22 on a machine without Docker): one command deploys app and database; one command replays the fixture and verifies every expected result through the running app. Without Docker, `npm ci` comes first. | §9; ADR-009 |
+| NFR-7 | Deployability | From a clean checkout, with one prerequisite (Docker with Compose v2, or Node.js 22.12+ or 24+ on a machine without Docker): one command deploys app and database; one command replays the fixture and verifies every expected result through the running app. Without Docker, `npm ci` comes first. | §9; ADR-009 |
 | NFR-8 | Modularity | Module boundaries in §4.3 are checked by an architecture test in the build. | Architecture test |
 
 ### 1.3 Implementation contract
 
-1. In the build phase, every scenario in `acceptance/features` **MUST** be automated with Cucumber and pass against the app started with the test profile.
+1. Every scenario in `acceptance/features` **MUST** be automated with Cucumber and pass against the app started with the test profile.
 2. The app **MUST** implement the test-support endpoints in §8.4, and **MUST NOT** expose them outside the test profile.
 3. New behaviour **MUST** get a scenario that reuses the step vocabulary in `acceptance/README.md`.
 
@@ -105,7 +106,7 @@ flowchart LR
 | A-12 | A source's first assignment period starts when the inverter is registered. | Readings measured before registration are rejected. This is why the fixture registers "before 10:05": its earliest reading is measured at 10:05. |
 | A-13 | A replacement takes effect at the moment it is recorded. | The replacement instant is the server clock, never client input. Back-dating a replacement is out of scope. |
 | A-14 | One asset's history is small enough to return whole. | `GET /history` has no paging or time filter. Add both before volume grows (ADR-002 names the trigger). |
-| A-15 | The evaluator's machine has Docker with Compose v2, or Node.js 22 with npm, and nothing else. | Two submission paths (§9, ADR-009). Compose mode runs app, database and acceptance runner as containers. Local mode runs them as Node processes with a PostgreSQL that `npm ci` installs. |
+| A-15 | The evaluator's machine has Docker with Compose v2, or Node.js 22.12+ or 24+ with npm, and nothing else. | Two submission paths (§9, ADR-009). Compose mode runs app, database and acceptance runner as containers. Local mode runs them as Node processes with a PostgreSQL that `npm ci` installs. |
 | A-16 | Authentication between an inverter device and this app is out of scope. The telemetry system upstream is trusted to authenticate devices. | Registering an inverter issues no device token or key. The app accepts readings from one gateway identity and matches each to an asset by `telemetrySourceId` alone, so it cannot tell which device sent a reading. Any caller holding the gateway token can post readings for any source of any tenant: that token is the whole trust boundary. Acceptable for simulated readings; ADR-008 names when to revisit. |
 
 ---
@@ -286,7 +287,7 @@ src/
 db/migrations/  schema of §5
 acceptance/     feature files, step definitions, runner image (§9)
 compose.yaml    app, db and acceptance services (§9)
-scripts/        local mode start and the quality gate (§9.2, AGENTS.md)
+scripts/        local mode start and the quality gate (§9.2, docs/agents/gate.md)
 ```
 
 ### 4.4 Layered view
@@ -883,7 +884,7 @@ The test clock has two states. **Released** (on start and after a reset): it ret
 
 ## 9. Deployment and submission
 
-The spec asks for commands to deploy the app from a clean checkout, replay the fixture, and verify the expected results through the running app. This section fixes those commands and what runs behind them (ADR-009). There are two sets, and both are submission paths: **Compose mode** for a machine with Docker, and **local mode** for a machine with only Node.js 22. They run the same app code, migrations and feature files.
+The spec asks for commands to deploy the app from a clean checkout, replay the fixture, and verify the expected results through the running app. This section fixes those commands and what runs behind them (ADR-009). There are two sets, and both are submission paths: **Compose mode** for a machine with Docker, and **local mode** for a machine with only Node.js 22.12+ or 24+. They run the same app code, migrations and feature files.
 
 ### 9.1 Deployment view
 
@@ -930,7 +931,7 @@ Run from the repository root. Each command passes when its exit code is 0; L2 st
 | 4 | Latency probe (optional) | `docker compose run --rm acceptance performance` | Runs `@performance` on its own. |
 | 5 | Tear down | `docker compose down --volumes` | Stops the containers and deletes the database volume. |
 
-**Local mode.** Prerequisite: Node.js 22 with npm. No Docker.
+**Local mode.** Prerequisite: Node.js 22.12+ or 24+ with npm (the `engines` range of `package.json`). No Docker.
 
 | # | Purpose | Command | What it does |
 | --- | --- | --- | --- |
@@ -945,7 +946,7 @@ Run from the repository root. Each command passes when its exit code is 0; L2 st
 - **Results can be inspected by hand.** The runner resets the app before each scenario, never after. When command 2 or L3 ends, the app still holds the fixture's final state with the clock pinned at 10:24: `curl -H "Authorization: Bearer tenant-a-token" http://localhost:8080/inverters/A1/history` returns the four readings of the spec's last table.
 - **`acceptance:local` attaches or starts.** When an app already answers `GET /health` with `200` at `APP_BASE_URL`, `npm run acceptance:local` runs against it and leaves it running, as in L3 to L5. When none answers, it starts embedded PostgreSQL and the app itself, runs the suite and stops both; the final state is then gone when the command ends.
 - **Ports in local mode.** The app listens on 8080 and embedded PostgreSQL on 54329 (`PORT` and `LOCAL_DB_PORT`, §9.3). A local start that finds either port taken fails at once with a message that names the port.
-- **Which set was run.** The quality gate in [AGENTS.md](../AGENTS.md) uses Compose mode when Docker is present and local mode otherwise. `README.md` says which set was run during the build; a set that could not be run there is marked unverified.
+- **Which set was run.** The quality gate ([docs/agents/gate.md](../docs/agents/gate.md)) uses Compose mode when Docker is present and local mode otherwise. `README.md` says which set was run during the build; a set that could not be run there is marked unverified.
 - **Reports.** The runner prints each step with pass or fail and writes an HTML and a JSON report to `acceptance/reports/`. `compose.yaml` bind-mounts that folder into the runner, so the reports remain on the host after the container is removed. In local mode the runner writes there directly.
 
 ### 9.3 Configuration
@@ -967,12 +968,12 @@ All configuration is environment variables: set in `compose.yaml` in Compose mod
 
 The app is built in **TypeScript on Node.js 22** (ADR-011): Fastify for HTTP, `pg` with hand-written SQL, versioned SQL migrations applied on start, Vitest, StrykerJS and dependency-cruiser. The stack was the last open decision of the architecture phase.
 
-Nothing else in this document depends on the stack: the acceptance suite sees only HTTP. How to build the app, in what order, and the quality gate every change must pass are in [AGENTS.md](../AGENTS.md).
+Nothing else in this document depends on the stack: the acceptance suite sees only HTTP. How to change the app, and the quality gate every change must pass, are in [AGENTS.md](../AGENTS.md) and the documents it indexes under [docs/agents/](../docs/agents).
 
 ### 9.5 Implementation contract
 
 1. The repository **MUST** contain a `compose.yaml` with exactly the services `db`, `app` and `acceptance` of §9.1.
-2. The commands of §9.2 **MUST** work as written from a clean checkout: the Compose-mode set on a machine with only Docker and Compose v2, the local-mode set on a machine with only Node.js 22 and npm. The top-level `README.md` **MUST** list both sets and **MUST** say which were run during the build and which were not.
+2. The commands of §9.2 **MUST** work as written from a clean checkout: the Compose-mode set on a machine with only Docker and Compose v2, the local-mode set on a machine with only Node.js 22.12+ or 24+ and npm. The top-level `README.md` **MUST** list both sets and **MUST** say which were run during the build and which were not.
 3. `docker compose up --build --wait` **MUST NOT** return before `GET /health` is `200`, and `npm run start:local` **MUST NOT** print that it is ready before then.
 4. The acceptance runner, in both modes, **MUST** reach the app only over HTTP and **MUST** exit non-zero when any step fails.
 5. The runner **MUST** reset the app before each scenario and **MUST NOT** reset it after the last one.

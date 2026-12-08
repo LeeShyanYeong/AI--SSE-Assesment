@@ -6,7 +6,7 @@ It is standalone, like the [simulator](../simulator/README.md). It shares no cod
 
 ## Requirements
 
-Node.js 22, and a running app, for example from `npm run start:local` at the repository root.
+Node.js 22.12+ or 24+, and a running app, for example from `npm run start:local` at the repository root.
 
 ## Quick start
 

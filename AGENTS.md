@@ -37,7 +37,7 @@ The app is built: milestones M0 to M7 are done. The status line of [README.md](R
   - No `.skip`, `.only`, `@wip`, or deleted tests.
   - No coverage ignore comments (`v8 ignore`, `istanbul ignore`) and no lower thresholds.
   - No `Stryker disable` comment without a reason on the same line.
-  - No change to a scenario's expected result, and no step definition that asserts less than `acceptance/README.md` says it does.
+  - No change to a scenario's expected result to make it pass (the `acceptance/features/` row below has the one exception), and no step definition that asserts less than `acceptance/README.md` says it does.
   - No sleeps, polling loops or retries in step definitions to hide a failure.
 
 ### What you may and may not change
@@ -46,8 +46,8 @@ The app is built: milestones M0 to M7 are done. The status line of [README.md](R
 | --- | --- |
 | `src/`, `db/`, `test/`, `acceptance/steps/`, `acceptance/support/`, build and Compose files | Yours to write. |
 | `README.md` | List both command sets of blueprint §9.2, Compose mode and local mode. Say for each set whether you ran it in this build and saw it pass; mark a set you could not run as unverified (Compose mode on a machine without Docker). Update the status line when the gate is green. |
-| `acceptance/features/` | Do not change existing scenarios. You may add a scenario for behaviour you add, using only the step phrases in `acceptance/README.md`. |
-| `architecture/` | Do not change contracts to fit the code. A new design decision needs a new ADR and a matching blueprint edit, proposed in your report first. |
+| `acceptance/features/` | Do not change existing scenarios. You may add a scenario for behaviour you add, using only the step phrases in `acceptance/README.md`. One exception: when the owner changes a rule in the spec, the blueprint or an ADR, a scenario that the new rule makes false changes in the same commit as the rule. Name the owner's decision and every changed row in the commit message and the hand-off report. |
+| `architecture/` | Do not change contracts to fit the code. A new design decision needs a new ADR and a matching blueprint edit, proposed in your report first. When the owner changes an existing decision, amend its ADR in place with a dated line after the status (as ADR-003 does), and edit the blueprint to match. Keep the blueprint's status line and its pointers to other documents true. |
 | `spec/` | Never. |
 
 ### Git

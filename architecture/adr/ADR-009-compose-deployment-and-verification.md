@@ -1,6 +1,6 @@
 # ADR-009: Deploy with Docker Compose and verify with the acceptance suite
 
-- **Status:** Accepted, 2026-12-07
+- **Status:** Accepted, 2026-12-07. Amended 2026-12-08: the local-mode prerequisite names the Node.js range that `package.json` enforces, Node.js 22.12+ or 24+.
 - **Blueprint:** §9 Deployment and submission, NFR-7
 
 ## Context
@@ -17,7 +17,7 @@ The submission must give commands to deploy the app from a clean checkout, repla
 6. **The runner is the simulator.** It sends the synthetic readings with the gateway token and acts as the two tenant identities. No separate simulator process exists.
 7. **The runner is cucumber-js on Node.js in its own image,** whatever stack the app uses.
 8. **The final state stays.** The runner resets the app before each scenario, never after, so results can also be checked by hand with `curl`.
-9. **Local mode is a second submission path, for a machine without Docker.** Node.js 22 with npm is its only prerequisite. `npm ci` installs everything, `npm run start:local` deploys (a real PostgreSQL from the `embedded-postgres` package, and the app as a Node process in the test profile), and `npm run acceptance:local -- fixture` replays and verifies. It runs the same app code, migrations, feature files and step definitions as Compose mode.
+9. **Local mode is a second submission path, for a machine without Docker.** Node.js 22.12+ or 24+ with npm is its only prerequisite. `npm ci` installs everything, `npm run start:local` deploys (a real PostgreSQL from the `embedded-postgres` package, and the app as a Node process in the test profile), and `npm run acceptance:local -- fixture` replays and verifies. It runs the same app code, migrations, feature files and step definitions as Compose mode.
 10. **`acceptance:local` attaches to a running app.** When an app already answers `GET /health` at `APP_BASE_URL` it runs against that app and leaves it running, so deploy and replay stay separate commands. When none answers it starts and stops its own.
 11. **The README says what was run.** It lists both command sets and marks a set as unverified when the build machine could not run it.
 

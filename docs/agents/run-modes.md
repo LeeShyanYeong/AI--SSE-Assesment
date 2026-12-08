@@ -6,7 +6,7 @@ Read this before you run the app or the acceptance suite, or touch Docker, Compo
 
 One `npm ci` at the repository root installs everything. `acceptance/` is an npm workspace of the root package, so the app and the runner share the root `package-lock.json`. Both Dockerfiles therefore build with the repository root as their context; the runner image installs only its workspace (`npm ci --workspace acceptance`).
 
-Prerequisites on the build machine: Node.js 22. Docker with Compose v2 is needed only for Compose mode. All `npm` scripts must run on Windows and on Unix: put logic in Node scripts, not in shell syntax.
+Prerequisites on the build machine: Node.js 22.12+ or 24+, the `engines` range of every `package.json`. Dev CI and the Docker images use Node.js 22. Docker with Compose v2 is needed only for Compose mode. All `npm` scripts must run on Windows and on Unix: put logic in Node scripts, not in shell syntax.
 
 ## Two ways to run: Compose mode and local mode
 

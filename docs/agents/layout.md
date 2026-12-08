@@ -4,7 +4,7 @@ Read this before you edit anything under `src/` or `db/`, or add a file or a dep
 
 ## Stack (ADR-011)
 
-TypeScript (strict) on Node.js 22. Fastify. `pg` with hand-written SQL, no ORM. Versioned SQL migrations applied on start (`node-pg-migrate`). Vitest. Embedded PostgreSQL (the `embedded-postgres` npm package, pinned to a PostgreSQL 16 release) for integration tests and local mode. StrykerJS. dependency-cruiser. ESLint. The acceptance runner is cucumber-js in its own package under `acceptance/`.
+TypeScript (strict) on Node.js 22.12+ or 24+ (the `engines` range); Dev CI and the Docker images use Node.js 22. Fastify. `pg` with hand-written SQL, no ORM. Versioned SQL migrations applied on start (`node-pg-migrate`). Vitest. Embedded PostgreSQL (the `embedded-postgres` npm package, pinned to a PostgreSQL 16 release) for integration tests and local mode. StrykerJS. dependency-cruiser. ESLint. The acceptance runner is cucumber-js in its own package under `acceptance/`.
 
 Install, prerequisites and the two run modes are in [run-modes](run-modes.md).
 
