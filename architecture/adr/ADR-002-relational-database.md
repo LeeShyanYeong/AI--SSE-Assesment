@@ -5,7 +5,7 @@
 
 ## Context
 
-The core rules are relational and must hold under concurrency: a source is assigned once, an asset has one active source, an event is stored once per source, and replacement is all-or-nothing. Telemetry volume is small.
+The core rules are relational and must hold under concurrency: a source is assigned to one asset at a time, an asset has one active source, an event is stored once per source, and replacement is all-or-nothing. Telemetry volume is small.
 
 ## Decision
 
@@ -13,7 +13,7 @@ Use **PostgreSQL** as the single store, and let it enforce the invariants:
 
 | Rule | Enforced by |
 | --- | --- |
-| A telemetry source is used once, ever | `UNIQUE (telemetry_source_id)` on `telemetry_source_assignments` |
+| A telemetry source is assigned to one asset at a time; a retired source may be assigned again (ADR-003) | Partial unique index `ON (telemetry_source_id) WHERE valid_to IS NULL`, and `EXCLUDE USING gist (telemetry_source_id WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)` on `telemetry_source_assignments` |
 | One active source per asset | Partial unique index `ON (asset_pk) WHERE valid_to IS NULL` |
 | Windows are not empty | `CHECK (valid_to IS NULL OR valid_to > valid_from)` |
 | Windows of one asset never overlap | `EXCLUDE USING gist (asset_pk WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)` (needs the bundled `btree_gist` extension) |

@@ -33,6 +33,7 @@ RETURNING id;
 - **Good:** correct under any concurrency without application locks.
 - **Good:** the caller can retry safely and tell a duplicate from a new reading.
 - **Cost:** a duplicate with a different payload is accepted silently. Log it at `WARN` with both payloads.
+- **Cost:** the key covers the whole life of a source. A retired source that is assigned again (ADR-003) must not reuse an event ID from an earlier window: it is answered `200 DUPLICATE` and not stored.
 
 ## Verified by
 

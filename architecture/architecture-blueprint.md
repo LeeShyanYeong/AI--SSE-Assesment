@@ -98,7 +98,7 @@ flowchart LR
 | A-5 | Data retention is not considered. | Readings are kept forever. No archiving or purge jobs. |
 | A-6 | Strict database isolation is not required. | One shared database and schema with `tenant_id` on every tenant-owned row (ADR-008). |
 | A-7 | Tenants and plants exist already. | Seeded data: Tenant A owns plant `P-A`, Tenant B owns plant `P-B`. No API to create them. |
-| A-8 | The telemetry system issues source IDs that are unique across all tenants. | `telemetry_source_id` is globally unique. "Unused" means never assigned to any asset before. |
+| A-8 | The telemetry system issues source IDs that are unique across all tenants. | A source ID names one device everywhere, so a source is assigned to at most one asset at a time, across all tenants. "Unused" means no active assignment on any asset: a retired source may be assigned again (ADR-003). |
 | A-9 | Power is a non-negative whole number of watts. | `power_watts BIGINT CHECK (>= 0)`; `powerKw = watts / 1000`, not rounded. |
 | A-10 | Device clocks are synchronised (NTP) to within 30 seconds. | Readings measured more than 30 s after server time are rejected as `FUTURE_MEASUREMENT`. |
 | A-11 | One region, one instance, no high availability. | Correctness relies on database constraints and row locks, which also hold if instances are added later. |
@@ -134,6 +134,8 @@ gantt
 ```
 
 *One comparison decides every boundary case: `valid_from <= measured_at < valid_to`.*
+
+A source is in use while it has an active window. Once its window is closed the source is retired and may be assigned again, to the same asset or another, in any tenant. Each assignment is a new window, and the windows of one source never overlap. A reading belongs to the one window of its source that contains `measured_at`, so a source that returns does not reopen its earlier window: readings measured between two of its windows are rejected, and late readings measured inside an earlier window go to the asset that held the source then.
 
 ### K-2. IoT networks are inconsistent: measurement time is the truth
 
@@ -352,7 +354,7 @@ erDiagram
         bigint id PK
         text tenant_id FK
         bigint asset_pk FK
-        text telemetry_source_id UK "used once, ever"
+        text telemetry_source_id "one asset at a time"
         timestamptz valid_from "included"
         timestamptz valid_to "excluded, NULL = active"
     }
@@ -402,7 +404,7 @@ CREATE TABLE telemetry_source_assignments (
   id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   tenant_id            TEXT NOT NULL,
   asset_pk             BIGINT NOT NULL,
-  telemetry_source_id  TEXT NOT NULL UNIQUE,               -- a source is assigned once, ever
+  telemetry_source_id  TEXT NOT NULL,                      -- not unique: a retired source may return
   valid_from           TIMESTAMPTZ NOT NULL,
   valid_to             TIMESTAMPTZ,                         -- NULL = active
   CHECK (valid_to IS NULL OR valid_to > valid_from),        -- no empty windows
@@ -410,10 +412,17 @@ CREATE TABLE telemetry_source_assignments (
   UNIQUE (id, asset_pk, telemetry_source_id),               -- target of the reading's consistency FK
   FOREIGN KEY (tenant_id, asset_pk) REFERENCES inverter_assets (tenant_id, id),
   EXCLUDE USING gist (asset_pk WITH =,                      -- windows of one asset never overlap
-                      tstzrange(valid_from, valid_to, '[)') WITH &&)
+                      tstzrange(valid_from, valid_to, '[)') WITH &&),
+  CONSTRAINT ex_source_windows                              -- windows of one source never overlap
+    EXCLUDE USING gist (telemetry_source_id WITH =,
+                        tstzrange(valid_from, valid_to, '[)') WITH &&)
 );
 CREATE UNIQUE INDEX ux_one_active_assignment
   ON telemetry_source_assignments (asset_pk) WHERE valid_to IS NULL;
+CREATE UNIQUE INDEX ux_one_active_source                    -- a source is active on one asset at most
+  ON telemetry_source_assignments (telemetry_source_id) WHERE valid_to IS NULL;
+CREATE INDEX ix_assignments_source                          -- ingestion looks windows up by source
+  ON telemetry_source_assignments (telemetry_source_id, valid_from);
 
 CREATE TABLE telemetry_readings (
   id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -440,7 +449,8 @@ CREATE INDEX ix_readings_latest  ON telemetry_readings (assignment_id, measured_
 | Business rule | Constraint |
 | --- | --- |
 | Asset ID unique within a tenant | `UNIQUE (tenant_id, asset_id)` |
-| Source ID new and unused | `UNIQUE (telemetry_source_id)` on assignments |
+| A source is active on one asset at most, in any tenant | `ux_one_active_source` (partial unique index) |
+| Windows of one source never overlap | `ex_source_windows`: `EXCLUDE USING gist (telemetry_source_id WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)` |
 | One active source per asset | `ux_one_active_assignment` (partial unique index) |
 | Windows never empty | `CHECK (valid_to > valid_from)` |
 | Windows of one asset never overlap | `EXCLUDE USING gist (asset_pk WITH =, tstzrange(valid_from, valid_to, '[)') WITH &&)` |
@@ -454,10 +464,13 @@ One rule has no constraint: a stored reading lies inside its assignment's window
 ### 5.4 Key queries
 
 ```sql
--- Ingestion: resolve and lock the assignment (Flow B)
+-- Ingestion: resolve and lock every window of the source (Flow B).
+-- No row: UNKNOWN_SOURCE. The domain picks the one window that contains
+-- measured_at (they never overlap); none: OUTSIDE_ASSIGNMENT_WINDOW.
 SELECT id, tenant_id, asset_pk, valid_from, valid_to
 FROM telemetry_source_assignments
 WHERE telemetry_source_id = :source
+ORDER BY valid_from, id
 FOR SHARE;
 
 -- Ingestion: insert once
@@ -490,6 +503,10 @@ SELECT id FROM inverter_assets
 WHERE tenant_id = :tenant AND asset_id = :asset
 FOR NO KEY UPDATE;
 
+-- Registration and replacement: is the source in use, on any asset of any tenant? (Flows A and D)
+SELECT EXISTS (SELECT 1 FROM telemetry_source_assignments
+               WHERE telemetry_source_id = :new_source AND valid_to IS NULL);
+
 SELECT id, telemetry_source_id, valid_from
 FROM telemetry_source_assignments
 WHERE asset_pk = :asset_pk AND valid_to IS NULL
@@ -510,9 +527,11 @@ Every transaction runs at `READ COMMITTED`, the PostgreSQL default. Ingestion an
 
 | Use case | Locks, in order | Effect |
 | --- | --- | --- |
-| Ingestion | 1. The source's assignment row, `FOR SHARE`. 2. `INSERT` of the reading; its foreign keys take `FOR KEY SHARE` on the asset row and the assignment row. | Many readings hold the share lock together. A replacement waits for all of them. |
+| Ingestion | 1. The source's assignment rows, `FOR SHARE`: one per window, a single row unless the source was assigned again. 2. `INSERT` of the reading; its foreign keys take `FOR KEY SHARE` on the asset row and the assignment row. | Many readings hold the share lock together. A replacement waits for all of them. |
 | Replacement | 1. The asset row, `FOR NO KEY UPDATE`. 2. The active assignment row, `FOR NO KEY UPDATE`. 3. Read `T` from the clock. | Step 1 queues replacements of one asset. Step 2 waits for ingestion in flight. Once it holds the lock, new ingestion for that source waits until commit. |
-| Registration | None beyond the unique constraints. | A race ends in a constraint violation, mapped to `409`. |
+| Registration | None beyond the unique and exclusion constraints. | A race ends in a constraint violation, mapped to `409`. |
+
+Neither registration nor replacement locks the earlier windows of the source it assigns. A closed window never changes, and it is never locked `FOR NO KEY UPDATE`, so the share locks ingestion takes on closed windows block nothing. Two requests that claim the same retired source meet at `ux_one_active_source`: the second waits for the first to commit and then fails with `409 SOURCE_IN_USE`.
 
 **Why `FOR NO KEY UPDATE`, not `FOR UPDATE`.** Inserting a reading takes `FOR KEY SHARE` on its asset row through the foreign key. `FOR UPDATE` on the asset row blocks that insert, while the replacement holding it waits for the same ingestion's share lock on the assignment row. Each waits for the other: a deadlock. `FOR NO KEY UPDATE` does not conflict with `FOR KEY SHARE`, so ingestion never waits on the asset row and no cycle can form. It still conflicts with `FOR SHARE` and with itself, which is the serialisation the design needs.
 
@@ -547,7 +566,7 @@ flowchart TB
     PL -- No --> E404("<b>404</b> NOT_FOUND"):::reject
     PL -- Yes --> AI{"Asset ID free in tenant?"}:::decision
     AI -- No --> E409a("<b>409</b> ASSET_ID_TAKEN"):::reject
-    AI -- Yes --> SI{"Source never used?"}:::decision
+    AI -- Yes --> SI{"Source not in use?"}:::decision
     SI -- No --> E409b("<b>409</b> SOURCE_IN_USE"):::reject
     SI -- Yes --> TX("Insert asset + assignment<br/>[now, open) in one transaction"):::persist
     TX --> OK("<b>201</b> Created<br/>latest shows NO_READING"):::step
@@ -556,8 +575,8 @@ flowchart TB
 **Contract.**
 
 1. Registration **MUST** create the asset and its first assignment `[clock.now(), NULL)` in one transaction.
-2. Asset ID **MUST** be unique within the tenant; source ID **MUST** be unique across all tenants and all time.
-3. A unique-constraint violation from a race **MUST** map to the same `409` code as the pre-check.
+2. Asset ID **MUST** be unique within the tenant. The source **MUST NOT** be in use: it has no active assignment on any asset of any tenant. A retired source **MUST** be accepted (ADR-003).
+3. A constraint violation from a race **MUST** map to the same `409` code as the pre-check: the unique constraint on the asset ID to `ASSET_ID_TAKEN`, `ux_one_active_source` and `ex_source_windows` to `SOURCE_IN_USE`.
 
 ### Flow B: Telemetry ingestion
 
@@ -567,10 +586,10 @@ flowchart TB
     V -- "No token" --> E401("<b>401</b> UNAUTHENTICATED"):::reject
     V -- "Operator token" --> E403("<b>403</b> FORBIDDEN"):::reject
     V -- "Bad payload" --> E400("<b>400</b> INVALID_REQUEST"):::reject
-    V -- Yes --> FIND("Find assignment of source<br/>FOR SHARE"):::step
+    V -- Yes --> FIND("Find the windows of the source<br/>FOR SHARE"):::step
     FIND --> K{"Source known?"}:::decision
     K -- No --> U("<b>422</b> UNKNOWN_SOURCE"):::reject
-    K -- Yes --> W{"valid_from ≤ measured_at<br/>#lt; valid_to?"}:::decision
+    K -- Yes --> W{"A window with valid_from ≤<br/>measured_at #lt; valid_to?"}:::decision
     W -- No --> O("<b>422</b> OUTSIDE_ASSIGNMENT_WINDOW"):::reject
     W -- Yes --> FU{"measured_at ≤ now + 30 s?"}:::decision
     FU -- No --> F("<b>422</b> FUTURE_MEASUREMENT"):::reject
@@ -582,9 +601,9 @@ flowchart TB
 
 **Contract.**
 
-1. Ingestion **MUST** match a reading to an asset through the assignment whose window contains `measured_at`, never through the asset's current source.
+1. Ingestion **MUST** match a reading to an asset through the assignment whose window contains `measured_at`, never through the asset's current source. A source can have several windows, on one asset or on several; a reading that no window of its source contains is `OUTSIDE_ASSIGNMENT_WINDOW`, and a reading for a source that was never assigned is `UNKNOWN_SOURCE`.
 2. The window check **MUST** be half-open: `valid_from <= measured_at < valid_to`, null `valid_to` meaning open.
-3. Duplicate detection **MUST** rely on the unique constraint, not a read-then-write check.
+3. Duplicate detection **MUST** rely on the unique constraint, not a read-then-write check. The key is `(telemetry_source_id, event_id)` across every window of the source: an event ID the source used in an earlier window is a duplicate.
 4. A duplicate **MUST NOT** change the stored reading, even if its payload differs.
 5. A late reading **MUST** be stored and **MUST NOT** become latest unless it is the newest by `measured_at`.
 6. `powerWatts = 0` **MUST** be accepted; negative **MUST** be `400`.
@@ -623,7 +642,7 @@ flowchart TB
     RQ("POST /inverters/{assetId}/replace"):::step --> BEG("BEGIN; lock asset FOR NO KEY UPDATE<br/>scoped to caller's tenant"):::step
     BEG --> AS{"Asset found?"}:::decision
     AS -- No --> E404("<b>404</b> NOT_FOUND<br/>nothing changed"):::reject
-    AS -- Yes --> SU{"New source never used?"}:::decision
+    AS -- Yes --> SU{"New source not in use?"}:::decision
     SU -- No --> E409("<b>409</b> SOURCE_IN_USE"):::reject
     SU -- Yes --> LK("Lock active assignment FOR NO KEY UPDATE<br/>T = clock.now()"):::step
     LK --> OK{"T > valid_from and no old reading<br/>measured at or after T?"}:::decision
@@ -647,7 +666,7 @@ sequenceDiagram
     API->>AM: replace(A, "A1", "S4")
     AM->>DB: BEGIN
     AM->>DB: SELECT asset WHERE tenant=A AND asset_id=A1 FOR NO KEY UPDATE
-    AM->>DB: S4 unused?
+    AM->>DB: S4 has no active assignment?
     AM->>DB: SELECT active assignment FOR NO KEY UPDATE
     AM->>CLK: now()
     CLK-->>AM: T = 10:21
@@ -673,7 +692,8 @@ sequenceDiagram
 5. A denied, rejected or failed replacement **MUST** leave assets and assignments unchanged.
 6. Of two concurrent replacements of one asset, at most one **MUST** succeed at a given instant; the other gets `409`. There **MUST** never be two active assignments.
 7. Checks **MUST** run in the order of the diagram: asset, then new source, then `T`. A request that breaks two rules gets the code of the first, so a source already in use is `409 SOURCE_IN_USE` even when `T` would also conflict.
-8. A unique-constraint violation on `telemetry_source_id` from a race (two requests claiming the same new source) **MUST** roll back and map to `409 SOURCE_IN_USE`, the same code as the pre-check.
+8. A violation of `ux_one_active_source` or `ex_source_windows` **MUST** roll back and map to `409 SOURCE_IN_USE`, the same code as the pre-check. The first happens when two requests claim the same new source at once; the second when the clock moved backwards and the new window would start inside an earlier window of that source.
+9. The new source is in use when it has an active assignment on any asset of any tenant, this asset included. A retired source **MUST** be accepted, whichever asset or tenant held it before. Its new window **MUST** be a new assignment row starting at `T`; its earlier windows and their readings **MUST NOT** change (ADR-003).
 
 ---
 
@@ -699,15 +719,21 @@ sequenceDiagram
 | E-16 | Measured > 30 s in the future | Reject `422 FUTURE_MEASUREMENT` | Skew tolerance | `02_ingest` (`@beyond-spec`) |
 | E-17 | Timestamp with offset / without | Normalised to UTC / `400` | Strict ISO-8601 parsing | `nfr/utc` |
 | E-18 | Same event sent 10 times at once | One row: 1 × `201`, 9 × `200` | Unique constraint | `nfr/consistency` |
-| E-19 | Replace with a source in use, retired, or already active | `409 SOURCE_IN_USE`; nothing changes | `UNIQUE (telemetry_source_id)` | `05_replace` |
+| E-19 | Register or replace with a source that is active, on this asset or another, in any tenant | `409 SOURCE_IN_USE`; nothing changes | Check for an active window, backed by `ux_one_active_source` | `01_register`, `05_replace` |
 | E-20 | Late old-source reading after replacement | History updated; latest stays `NO_READING` | Latest uses active assignment only | `05_replace`, fixture |
 | E-21 | Two readings, same source, same `measured_at` | Latest is the later received | Tie-break `received_at`, `id` | Integration test |
 | E-22 | Same asset ID in another tenant | Allowed | `UNIQUE (tenant_id, asset_id)` | `01_register` (`@beyond-spec`) |
-| E-23 | Ingestion and replacement race | Serialised without deadlock; stored readings always inside their window | `FOR SHARE` vs `FOR NO KEY UPDATE` in a fixed order (§5.5), `T` read after lock | Integration test |
+| E-23 | Ingestion and replacement race, also when sources are retired and assigned again | Serialised without deadlock; stored readings always inside their window | `FOR SHARE` vs `FOR NO KEY UPDATE` in a fixed order (§5.5), `T` read after lock | Integration test |
 | E-24 | Replacement while the old source holds a reading measured at or after `T` (device clock ahead) | `409 REPLACEMENT_CONFLICT`; nothing changes; the retry succeeds once the clock passes that reading | Checked under lock before the window closes | `05_replace` (`@beyond-spec`) |
 | E-25 | Replacement at the instant the active window opened | `409 REPLACEMENT_CONFLICT`; nothing changes | `T > valid_from`, backed by the `CHECK` | `05_replace` (`@beyond-spec`), `nfr/consistency` |
 | E-26 | Operator token posts telemetry, or gateway token calls an operator endpoint | `403 FORBIDDEN`; nothing stored | Identity kind checked at the gate | `04_tenant_access`, `nfr/authentication` |
 | E-27 | PostgreSQL aborts a transaction (deadlock, serialisation failure) | Retried up to three times, then `500 INTERNAL` | Retry in the application layer | Integration test |
+| E-28 | Register or replace with a retired source, on the asset that held it or another, in any tenant | Accepted. A new window opens at `T`; the source's earlier windows and their readings are unchanged | New assignment row; `ex_source_windows` | `01_register`, `05_replace` (`@beyond-spec`) |
+| E-29 | Reading from a reassigned source, measured between two of its windows | Reject `422 OUTSIDE_ASSIGNMENT_WINDOW` | No window of the source contains `measured_at` | `05_replace` (`@beyond-spec`) |
+| E-30 | Late reading from a reassigned source, measured inside an earlier window | Accepted into the history of the asset that held the source then | Window resolved by `(source, measured_at)` | `01_register`, `05_replace` (`@beyond-spec`) |
+| E-31 | An asset gets back a source it held before | Latest is `NO_READING` until the source reports a reading measured in the new window. Readings of the earlier window stay in history and never become latest | Latest uses the active assignment row, not the source ID (ADR-005) | `05_replace` (`@beyond-spec`) |
+| E-32 | A reassigned source sends an event ID it used in an earlier window | `200 DUPLICATE`; nothing stored | `UNIQUE (source, event)` spans every window of the source | `05_replace` (`@beyond-spec`) |
+| E-33 | Register or replace with a retired source whose last window ends after `T` (the clock moved backwards) | `409 SOURCE_IN_USE`; nothing changes | `ex_source_windows` | Integration test |
 
 ---
 
@@ -827,10 +853,10 @@ Every error body is `{ "code": "…", "message": "…" }`.
 | 403 | `FORBIDDEN` | Valid token of the wrong kind: an operator calling `/telemetry/readings`, or the gateway calling an operator endpoint. Never used for cross-tenant access. |
 | 404 | `NOT_FOUND` | Plant or asset not in the caller's tenant (or not existing) |
 | 409 | `ASSET_ID_TAKEN` | Asset ID already exists in the tenant |
-| 409 | `SOURCE_IN_USE` | Source ID was ever assigned |
+| 409 | `SOURCE_IN_USE` | Source ID has an active assignment, on any asset of any tenant. A retired source is not in use |
 | 409 | `REPLACEMENT_CONFLICT` | Replacement at the same instant as the current window's start, or the old source already has a reading at or after `T` |
 | 422 | `UNKNOWN_SOURCE` | Reading for a source never assigned |
-| 422 | `OUTSIDE_ASSIGNMENT_WINDOW` | Reading measured outside its source's window |
+| 422 | `OUTSIDE_ASSIGNMENT_WINDOW` | Reading measured outside every window of its source |
 | 422 | `FUTURE_MEASUREMENT` | Reading measured more than 30 s after server time |
 | 500 | `INTERNAL` | Unexpected failure; transaction rolled back |
 | 503 | `UNAVAILABLE` | `/health` while the database is unreachable or migrations are pending |
@@ -979,13 +1005,13 @@ Nothing else in this document depends on the stack: the acceptance suite sees on
 
 | Spec requirement | FR / NFR | Flow | Edge cases | ADR | Feature |
 | --- | --- | --- | --- | --- | --- |
-| 1. Register | FR-1 | A | E-14, E-19, E-22 | 003, 008 | `01_register` |
+| 1. Register | FR-1 | A | E-14, E-19, E-22, E-28, E-33 | 003, 008 | `01_register` |
 | 2. Latest and history | FR-2 | B, C | E-4, E-21 | 005 | `02_ingest`, `03_monitor` |
 | 3. Freshness | FR-3 | C | E-1, E-5, E-6 | 006, 007 | `03_monitor` |
-| 4. Duplicates and late | FR-4 | B | E-2, E-3, E-4, E-18 | 004 | `02_ingest`, `nfr/consistency` |
+| 4. Duplicates and late | FR-4 | B | E-2, E-3, E-4, E-18, E-32 | 003, 004 | `02_ingest`, `05_replace`, `nfr/consistency` |
 | 5. Tenant access | FR-5 | A, C, D | E-7, E-26 | 008 | `04_tenant_access` |
-| 6. Replace | FR-6 | D | E-8 to E-13, E-19, E-23 to E-25, E-27 | 001, 003, 010 | `05_replace`, `nfr/consistency` |
-| 7. Monitoring after replacement | FR-7 | C | E-20 | 005 | `05_replace` |
+| 6. Replace | FR-6 | D | E-8 to E-13, E-19, E-23 to E-25, E-27 to E-30, E-33 | 001, 003, 010 | `05_replace`, `nfr/consistency` |
+| 7. Monitoring after replacement | FR-7 | C | E-20, E-31 | 005 | `05_replace` |
 | Fixture, both tables | all | all | — | — | `fixture/assessment_fixture` |
 | Fixture: controllable clock | NFR-6 | — | — | 007 | every feature that depends on time (`the clock is …`) |
 | Intro: local app, API or screen | NFR-7 | — | — | 001, 009 | §8, §9 |

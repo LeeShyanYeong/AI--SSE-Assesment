@@ -22,7 +22,7 @@ PostgreSQL would break the cycle after its deadlock timeout by aborting one of t
 
 Use row locks at `READ COMMITTED`, in one fixed order, and never lock an asset or assignment row `FOR UPDATE`.
 
-- **Ingestion:** lock the source's assignment row `FOR SHARE`, check the window, insert the reading.
+- **Ingestion:** lock the source's assignment rows `FOR SHARE` (one per window; several once a retired source is assigned again, ADR-003), check that one window contains the reading, insert the reading.
 - **Replacement:** lock the asset row `FOR NO KEY UPDATE`, then the active assignment row `FOR NO KEY UPDATE`, then read `T` from the clock, check, close the old window and open the new one.
 - **Retry:** a transaction PostgreSQL aborts with `40P01` or `40001` is retried, at most three times.
 
@@ -30,6 +30,7 @@ Use row locks at `READ COMMITTED`, in one fixed order, and never lock an asset o
 
 - a replacement waits for every ingestion in flight for the old source; once it holds the lock, new ones wait until it commits;
 - an ingestion that waited re-reads the assignment row and validates against the committed window;
+- a closed window is never locked `FOR NO KEY UPDATE`, so the share locks ingestion takes on a source's closed windows block nothing;
 - two replacements of one asset run one after the other.
 
 Because `T` is read after the locks are held, every reading stored earlier for the old source was accepted before `T` was chosen. One final check under the lock refuses the replacement if such a reading is measured at or after `T` (a device clock running ahead, ADR-003).
